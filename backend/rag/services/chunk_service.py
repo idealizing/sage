@@ -4,6 +4,7 @@ from typing import List, Dict, Any
 from dataclasses import dataclass
 
 from rag.services.parser_service import ParsedSection, ParseResult
+from rag.services.chinese_tokenizer import chinese_tokenizer
 
 # Chunk configuration from environment
 PARENT_CHUNK_SIZE = int(os.getenv("RAG_PARENT_CHUNK_SIZE", "2000"))
@@ -16,6 +17,7 @@ class Chunk:
     """Chunk data"""
     content: str
     context_content: str  # Parent chunk or extended context
+    search_text: str  # Tokenized text for full-text search
     chunk_index: int
     parent_chunk_id: str = None
     page_start: int = 1
@@ -85,6 +87,7 @@ class ChunkService:
                 chunks.append(Chunk(
                     content=child["content"],
                     context_content=parent["content"],  # Parent context
+                    search_text=chinese_tokenizer.segment_for_indexing(child["content"]),
                     chunk_index=child["chunk_index"],
                     parent_chunk_id=parent["id"],
                     page_start=child["page_start"],

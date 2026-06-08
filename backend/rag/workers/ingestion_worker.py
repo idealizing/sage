@@ -247,7 +247,6 @@ class RAGWorker:
                 embedding_vec = embedding_service.vector_to_db_format(
                     embeddings[i] if i < len(embeddings) else []
                 )
-                search_text = chunk.content  # Will be processed by Chinese tokenizer later
 
                 await conn.execute(
                     """
@@ -262,7 +261,7 @@ class RAGWorker:
                      chunk.page_start, chunk.page_end,
                      json.dumps(chunk.section_path) if chunk.section_path else None,
                      json.dumps(chunk.extra_metadata) if chunk.extra_metadata else None,
-                     embedding_vec, search_text, chunk.token_count)
+                     embedding_vec, chunk.search_text, chunk.token_count)
                 )
 
             # Update revision with chunk count

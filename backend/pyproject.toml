@@ -9,6 +9,7 @@ dependencies = [
     "cos-python-sdk-v5>=1.9.42",
     "fastapi>=0.136.1",
     "ipykernel>=7.2.0",
+    "jieba>=0.42.1",
     "langchain>=1.2.15",
     "langchain-mcp-adapters>=0.2.2",
     "langchain-openai>=1.2.0",
