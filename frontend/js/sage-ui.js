@@ -721,7 +721,7 @@ const Chat = {
 
     return `
       <div class="sage-message ${isUser ? 'sage-message--user' : ''} ${isError ? 'sage-message--error' : ''}">
-        <div class="sage-message-avatar">$isUser ? 'U' : 'S'</div>
+        <div class="sage-message-avatar">${isUser ? 'U' : 'S'}</div>
         <div class="sage-message-content">
           <div class="sage-message-bubble">
             ${text ? Markdown.render(text) : ''}
