@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sage - 智能助手</title>
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+    <!-- Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.0.6/dist/purify.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/lib/highlight.min.js"></script>
+    <link id="hljs-theme" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/styles/tokyo-night-dark.min.css">
+    <!-- vis.js Network Graph -->
+    <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.6/dist/vis-network.min.js"></script>
+
+    <!-- Styles -->
+    <link rel="stylesheet" href="css/sage.css?v=23">
+</head>
+<body>
+    <div id="app">
+        <!-- Header -->
+        <header class="sage-header">
+            <div class="sage-header-left">
+                <div class="sage-menu-dropdown-wrapper">
+                    <button class="sage-menu-btn" title="菜单">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M3 12h18M3 6h18M3 18h18"/>
+                        </svg>
+                    </button>
+                    <!-- 下拉菜单 -->
+                    <div class="sage-dropdown" style="display: none;">
+                        <a href="/" class="sage-dropdown-item">
+                            <span class="sage-dropdown-icon">🏠</span>
+                            <span class="sage-dropdown-text">返回博客</span>
+                        </a>
+                    </div>
+                </div>
+                <a href="#" class="sage-logo">
+                    <div class="sage-logo-icon">🧙‍♂️</div>
+                    <span>Sage</span>
+                </a>
+            </div>
+            <div class="sage-header-right">
+                <button class="sage-btn sage-btn--ghost sage-btn--icon sage-theme-btn" title="切换主题" onclick="SageUI.Theme.toggle()">
+                    🌙
+                </button>
+                <button class="sage-btn sage-btn--secondary sage-btn--icon" title="新会话" onclick="SageCore.SessionManager.createSession()">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 4v16m8-8H4"/>
+                    </svg>
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="sage-main">
+            <!-- Sidebar Overlay (mobile) -->
+            <div class="sage-sidebar-overlay" id="sidebar-overlay"></div>
+
+            <!-- Sidebar -->
+            <aside class="sage-sidebar">
+                <div class="sage-sidebar-header">
+                    <button class="sage-btn sage-btn--primary sage-new-chat-btn">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 4v16m8-8H4"/>
+                        </svg>
+                        新会话
+                    </button>
+                </div>
+
+                <div class="sage-sidebar-content">
+                    <div class="sage-session-list">
+                        <!-- Sessions will be rendered here -->
+                    </div>
+                </div>
+
+                <div class="sage-sidebar-footer">
+                    <button class="sage-btn sage-btn--secondary sage-memory-btn" style="flex: 1;" title="Memory Visualization">
+                        Memory
+                    </button>
+                    <button class="sage-btn sage-btn--ghost sage-settings-btn" title="设置">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="3"/>
+                            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09A1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                        </svg>
+                    </button>
+                </div>
+            </aside>
+
+            <!-- Chat Area -->
+            <section class="sage-chat">
+                <!-- Messages -->
+                <div class="sage-messages">
+                    <!-- Empty state or messages will be rendered here -->
+                </div>
+
+                <!-- Input Area -->
+                <div class="sage-input-container">
+                    <div class="sage-input-wrapper">
+                        <div class="sage-input-box">
+                            <div class="sage-input-pending" style="display: none;">
+                                <!-- Pending images will be rendered here -->
+                            </div>
+                            <div class="sage-input-row">
+                                <textarea
+                                    class="sage-textarea"
+                                    placeholder="输入消息..."
+                                    rows="1"
+                                ></textarea>
+                                <div class="sage-input-actions">
+                                    <button class="sage-btn sage-btn--ghost sage-btn--icon sage-upload-btn" title="上传图片">
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                                        </svg>
+                                    </button>
+                                    <button class="sage-btn sage-btn--primary sage-send-btn" disabled>
+                                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Settings Panel -->
+        <div class="sage-settings" style="display: none;">
+            <div class="sage-settings-overlay"></div>
+            <div class="sage-settings-panel">
+                <div class="sage-settings-header">
+                    <h3>⚙️ 设置</h3>
+                    <button class="sage-btn sage-btn--ghost sage-btn--icon sage-settings-close">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M18 6 6 18M6 6l12 12"/>
+                        </svg>
+                    </button>
+                </div>
+                <div class="sage-settings-tabs">
+                    <div class="sage-settings-tab sage-settings-tab--active" data-tab="mcp">MCP 管理</div>
+                    <div class="sage-settings-tab" data-tab="about">关于</div>
+                </div>
+                <div class="sage-settings-content">
+                    <!-- MCP Tab -->
+                    <div class="sage-settings-pane" data-pane="mcp">
+                        <div class="sage-settings-section" id="mcp-servers-section">
+                            <div class="sage-settings-section-title" style="display: flex; justify-content: space-between; align-items: center;">
+                                <span>MCP 服务</span>
+                                <button class="sage-btn sage-btn--sm sage-btn--primary sage-mcp-add-btn">+ 添加</button>
+                            </div>
+                            <div class="sage-mcp-list">
+                                <!-- MCP servers will be rendered here -->
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- About Tab -->
+                    <div class="sage-settings-pane hidden" data-pane="about">
+                        <div class="sage-settings-section">
+                            <div class="sage-settings-section-title">🧙‍♂️ 关于 Sage</div>
+                            <p style="color: var(--sage-text-secondary); font-size: 14px; line-height: 1.8;">
+                                轻量可扩展的个人 Agent 底座。
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Memory Panel -->
+        <div class="sage-memory-panel" style="display: none;">
+            <div class="sage-memory-panel-overlay"></div>
+            <div class="sage-memory-panel-container">
+                <div class="sage-memory-panel-header">
+                    <h3>Memory</h3>
+                    <div class="sage-memory-panel-stats"></div>
+                    <button class="sage-btn sage-btn--ghost sage-btn--icon sage-memory-panel-close">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none, stroke="currentColor" stroke-width="2">
+                            <path d="M18 6 6 18M6 6l12 12"/>
+                        </svg>
+                    </button>
+                </div>
+                <div class="sage-memory-body">
+                    <div class="sage-memory-sidebar">
+                        <div class="sage-memory-sidebar-header">
+                            <span>All Memories</span>
+                            <button class="sage-btn sage-btn--sm sage-btn--ghost sage-memory-refresh">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M23 4v6h-6M1 20v-6h6"/>
+                                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="sage-memory-list"></div>
+                    </div>
+                    <div class="sage-memory-main">
+                        <div class="sage-memory-canvas-wrapper">
+                            <canvas class="sage-memory-canvas"></canvas>
+                        </div>
+                        <div class="sage-memory-tooltip" style="display: none;"></div>
+                        <div class="sage-memory-legend"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/sage-core.js?v=20"></script>
+    <script src="js/sage-mcp.js?v=20"></script>
+    <script src="js/sage-ui.js?v=23"></script>
+    <script src="js/sage.js?v=20"></script>
+</body>
+</html>

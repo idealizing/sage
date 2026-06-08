@@ -1,0 +1,75 @@
+base_url: "http://127.0.0.1:8888"
+
+headers:
+  Content-Type: "application/json"
+
+auth:
+  enabled: false
+  token_env: "SAGE_AUTH_TOKEN"
+
+endpoints:
+  health:
+    method: "GET"
+    path: "/"
+
+  sessions:
+    method: "GET"
+    path: "/api/v1/sessions"
+
+  messages:
+    method: "GET"
+    path: "/api/v1/sessions/{session_id}/messages"
+    path_params:
+      session_id: "REPLACE_WITH_SESSION_ID"
+
+  chat:
+    method: "POST"
+    path: "/api/v1/chat/completions"
+    json:
+      message: "你好，请用一句话介绍你自己。"
+      session_id: "REPLACE_WITH_SESSION_ID"
+
+  chat_stream:
+    method: "POST"
+    path: "/api/v1/chat/completions/stream"
+    json:
+      message: "你好，请用三句话介绍 Sage 项目。"
+      session_id: "REPLACE_WITH_SESSION_ID"
+
+load:
+  concurrency: 10
+  total_requests: 100
+  duration_seconds: 30
+  timeout_seconds: 60
+
+sse:
+  concurrency: 3
+  total_streams: 10
+  max_stream_seconds: 120
+  timeout_seconds: 150
+
+session_isolation:
+  sessions:
+    - session_id: "perf_test_session_A"
+      marker: "AAA111"
+    - session_id: "perf_test_session_B"
+      marker: "BBB222"
+    - session_id: "perf_test_session_C"
+      marker: "CCC333"
+    - session_id: "perf_test_session_D"
+      marker: "DDD444"
+  write_template: "我的临时编号是 {marker}，只在当前对话中使用。"
+  read_prompt: "我的临时编号是什么？"
+
+database:
+  # 从环境变量读取，不要在此处写入真实密码
+  # 可选：直接设置 database_url，或分别设置各字段
+  # database_url: "postgresql://user:password@host:port/dbname"
+  host_env: "POSTGRES_HOST"
+  port_env: "POSTGRES_PORT"
+  user_env: "POSTGRES_USER"
+  password_env: "POSTGRES_PASSWORD"
+  db_env: "POSTGRES_DB"
+
+report:
+  output_dir: "reports"
