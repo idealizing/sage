@@ -18,7 +18,7 @@ class PermissionService:
                 SELECT role FROM workspace_members
                 WHERE user_id = %s AND workspace_id = %s
                 """,
-                (workspace_id, user_id)
+                (user_id, workspace_id)
             )
             row = await result.fetchone()
             return row[0] if row else None
@@ -89,7 +89,9 @@ class PermissionService:
     ) -> List[dict]:
         """Get all knowledge bases user can access in a workspace"""
         async with pool.connection() as conn:
-            # Get knowledge bases where user is workspace member OR kb member
+            # Get knowledge bases where user is:
+            # 1. workspace owner/admin (full access), OR
+            # 2. explicitly a member of the KB (in knowledge_base_members)
             result = await conn.execute(
                 """
                 SELECT DISTINCT kb.id, kb.name, kb.description, kb.status,
@@ -105,7 +107,10 @@ class PermissionService:
                 LEFT JOIN workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = %s
                 LEFT JOIN knowledge_base_members kbm ON kbm.knowledge_base_id = kb.id AND kbm.user_id = %s
                 WHERE kb.workspace_id = %s AND kb.status = 'active'
-                  AND (wm.user_id IS NOT NULL OR kbm.user_id IS NOT NULL)
+                  AND (
+                    (wm.role IN ('owner', 'admin')) OR  -- workspace admin has full access
+                    (kbm.user_id IS NOT NULL)  -- explicitly added to KB
+                  )
                 ORDER BY kb.created_at DESC
                 """,
                 (user_id, user_id, workspace_id)

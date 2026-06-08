@@ -148,14 +148,15 @@ async def upload_document(
             )
 
         # Create document record
+        # Note: storage_key will be updated after successful COS upload
         document_id = uuid.uuid4()
         document = await conn.execute(
             """
             INSERT INTO documents (
                 id, knowledge_base_id, filename, file_type, mime_type,
-                file_size, sha256, storage_provider, status, created_by,
+                file_size, sha256, storage_provider, storage_key, status, created_by,
                 created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'uploaded', %s, NOW(), NOW())
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, '', 'uploading', %s, NOW(), NOW())
             RETURNING id, knowledge_base_id, filename, file_type, mime_type, file_size, status, created_at
             """,
             (document_id, knowledge_base_id, filename, file_type, file.content_type,
@@ -223,7 +224,7 @@ async def upload_document(
                 (str(e), revision_id)
             )
             raise HTTPException(
-                status_code=status.HTTP_500_DETAIL,
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Failed to upload to storage: {str(e)}"
             )
 

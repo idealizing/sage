@@ -18,7 +18,7 @@ class COSObjectStorage:
         self.secret_id = os.getenv("COS_SECRET_ID")
         self.secret_key = os.getenv("COS_SECRET_KEY")
         self.region = os.getenv("COS_REGION")
-        self.bucket = os.getenv("COS_BUCKET")
+        self.bucket = os.getenv("COS_BUCKET_NAME") or os.getenv("COS_BUCKET")
         self.prefix = os.getenv("COS_RAG_PREFIX", "rag")
 
         if not all([self.secret_id, self.secret_key, self.region, self.bucket]):

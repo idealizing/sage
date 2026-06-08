@@ -82,9 +82,11 @@ def create_app() -> FastAPI:
     )
 
     # 3. 配置 CORS
+    # Note: Cannot use allow_origins=["*"] with allow_credentials=True
+    # For production, specify actual allowed origins
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:3000").split(","),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -123,6 +125,8 @@ def create_app() -> FastAPI:
     @app.get("/admin/{path:path}")
     async def admin_pages(path: str):
         return FileResponse(f"static/admin/{path}")
+
+    return app
 
 # 实例化 app
 app = create_app()

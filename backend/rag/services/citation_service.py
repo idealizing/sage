@@ -77,10 +77,42 @@ class CitationService:
     async def get_session_messages(
         self,
         session_id: str,
+        user_id: str = None,
         limit: int = 50
     ) -> List[ChatMessage]:
-        """Get chat messages for a session"""
+        """Get chat messages for a session with ownership check"""
         async with pool.connection() as conn:
+            # If user_id provided, verify ownership
+            if user_id:
+                # Check if user has access to this session
+                # A session is accessible if user is the creator or has access to the KB
+                session_check = await conn.execute(
+                    """
+                    SELECT cm.user_id, cm.workspace_id
+                    FROM chat_sessions cs
+                    JOIN chat_messages cm ON cm.session_id = cs.id
+                    WHERE cs.id = %s
+                    LIMIT 1
+                    """,
+                    (session_id,)
+                )
+                session_row = await session_check.fetchone()
+
+                if session_row:
+                    # User must be the creator OR have workspace access
+                    if str(session_row[0]) != user_id:
+                        # Check workspace membership
+                        ws_check = await conn.execute(
+                            """
+                            SELECT 1 FROM workspace_members
+                            WHERE user_id = %s AND workspace_id = %s
+                            """,
+                            (user_id, session_row[1])
+                        )
+                        if not await ws_check.fetchone():
+                            # No access - return empty
+                            return []
+
             # Get messages
             result = await conn.execute(
                 """

@@ -9,6 +9,9 @@ depends_on = None
 
 
 def upgrade():
+    # Create pg_trgm extension for trigram similarity (supports Chinese)
+    op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+
     # Create GIN index for full-text search on search_text column
     # Using pg_trgm for trigram similarity (supports Chinese)
     op.execute("""

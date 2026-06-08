@@ -134,19 +134,32 @@ class HybridRetrievalService:
                 params.append(filters["document_id"])
 
         async with pool.connection() as conn:
+            # For JSONB stored vectors, calculate cosine similarity manually
+            # This is an approximation but works with JSONB storage
             result = await conn.execute(
                 f"""
                 SELECT id, document_id, knowledge_base_id, content, context_content,
                        page_start, page_end, section_path,
-                       1 - (embedding <=> %s::jsonb) as similarity
+                       (
+                         -- Cosine similarity: dot product / (norm_a * norm_b)
+                         (SELECT SUM(a * b) FROM
+                           UNNEST(embedding::float[]) a,
+                           UNNEST(%s::float[]) b
+                         ) /
+                         NULLIF(
+                           (SELECT SQRT(SUM(a * a)) FROM UNNEST(embedding::float[]) a) *
+                           (SELECT SQRT(SUM(a * a)) FROM UNNEST(%s::float[]) a),
+                           0
+                         )
+                       ) as similarity
                 FROM rag_chunks_new
                 WHERE embedding IS NOT NULL
                   AND knowledge_base_id = ANY(%s)
                   {extra_filters}
-                ORDER BY embedding <=> %s::jsonb
+                ORDER BY similarity DESC
                 LIMIT {limit}
                 """,
-                [embedding_json, knowledge_base_ids, embedding_json] + (
+                [embedding_json, embedding_json, knowledge_base_ids] + (
                     [filters["document_id"]] if filters and filters.get("document_id") else []
                 )
             )

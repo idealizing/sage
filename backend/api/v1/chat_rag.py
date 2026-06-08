@@ -26,7 +26,8 @@ class ChatRAGRequest(BaseModel):
     knowledge_base_ids: List[str] = Field(..., min_items=1)
     top_k: int = Field(3, ge=1, le=20)
     use_citations: bool = True
-    system_prompt: Optional[str] = None
+    # Note: system_prompt is not exposed to clients for security
+    # Custom prompts must be configured server-side
 
 
 class CitationResponse(BaseModel):
@@ -113,12 +114,13 @@ async def chat_with_rag(
 
     # Build prompt with context
     context = "\n\n".join(context_parts)
-    system_prompt = request.system_prompt or """你是一个专业的知识库问答助手。
+    # Fixed system prompt - client cannot override for security
+    SYSTEM_PROMPT = """你是一个专业的知识库问答助手。
 请根据提供的上下文信息回答用户的问题。
 如果上下文中没有相关信息，请如实告知用户。
 请在回答中引用相关来源。"""
 
-    prompt = f"""{system_prompt}
+    prompt = f"""{SYSTEM_PROMPT}
 
 上下文信息：
 {context}
@@ -127,13 +129,17 @@ async def chat_with_rag(
 
 请根据以上上下文回答用户的问题。"""
 
-    # Call LLM (simplified - use your existing LLM setup)
+    # Call LLM - use centralized LLM configuration
     try:
+        import os
         from agents.chat_agent import DeepSeekChatOpenAI
         from langchain_core.messages import HumanMessage
 
+        # Use centralized LLM configuration from environment
+        model_name = os.getenv("CHAT_MODEL", "deepseek-chat")
+
         llm = DeepSeekChatOpenAI(
-            model="deepseek-chat",
+            model=model_name,
             temperature=0.7,
             max_tokens=2000
         )
@@ -324,8 +330,9 @@ async def get_session_messages(
     limit: int = 50,
     current_user: dict = Depends(get_current_user)
 ):
-    """Get chat messages for a session"""
-    messages = await citation_service.get_session_messages(session_id, limit)
+    """Get chat messages for a session with ownership check"""
+    user_id = current_user["id"]
+    messages = await citation_service.get_session_messages(session_id, user_id, limit)
 
     return {
         "session_id": session_id,

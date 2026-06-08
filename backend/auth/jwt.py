@@ -13,7 +13,22 @@ load_dotenv()
 
 class JWTConfig:
     """JWT configuration"""
-    SECRET_KEY = os.getenv("JWT_SECRET_KEY", secrets.token_hex(32))
+    # In production, JWT_SECRET_KEY must be explicitly set
+    _secret_key = os.getenv("JWT_SECRET_KEY")
+
+    # Allow random key only in DEBUG mode for development convenience
+    if _secret_key is None or _secret_key == "":
+        if os.getenv("DEBUG", "").lower() == "true":
+            SECRET_KEY = secrets.token_hex(32)
+            print("⚠️  WARNING: Using random JWT secret (development mode only)")
+        else:
+            raise ValueError(
+                "JWT_SECRET_KEY environment variable must be set in production. "
+                "Set JWT_SECRET_KEY or set DEBUG=true for development."
+            )
+    else:
+        SECRET_KEY = _secret_key
+
     ACCESS_TOKEN_MINUTES = int(os.getenv("JWT_ACCESS_TOKEN_MINUTES", "15"))
     REFRESH_TOKEN_DAYS = int(os.getenv("JWT_REFRESH_TOKEN_DAYS", "30"))
     ALGORITHM = "HS256"
