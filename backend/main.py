@@ -90,6 +90,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # 4. 安全中间件
+    from middleware.security import SecurityMiddleware, RequestLoggingMiddleware
+    app.add_middleware(SecurityMiddleware)
+    app.add_middleware(RequestLoggingMiddleware)
+
     # 4. 挂载路由
     app.include_router(api_v1_router, prefix="/api/v1", tags=["认证与工作空间"])
     app.include_router(documents_router, prefix="/api/v1", tags=["文档管理"])
