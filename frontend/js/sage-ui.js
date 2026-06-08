@@ -25,7 +25,7 @@ const Theme = {
     // 更新按钮图标
     const btn = document.querySelector('.sage-theme-btn');
     if (btn) {
-      btn.textContent = theme === 'dark' ? '🌙' : '☀️';
+      btn.textContent = theme === 'dark' ? ' ' : ' ';
       btn.title = theme === 'dark' ? '切换到亮色模式' : '切换到深色模式';
     }
 
@@ -426,7 +426,7 @@ const Sidebar = {
         </div>
         <div class="sage-session-actions">
           <button class="sage-session-action sage-session-action--rename" title="重命名">✏️</button>
-          <button class="sage-session-action sage-session-action--delete" title="删除">🗑️</button>
+          <button class="sage-session-action sage-session-action--delete" title="删除"></button>
         </div>
       </div>
     `).join('');
@@ -721,12 +721,12 @@ const Chat = {
 
     return `
       <div class="sage-message ${isUser ? 'sage-message--user' : ''} ${isError ? 'sage-message--error' : ''}">
-        <div class="sage-message-avatar">${isUser ? '👤' : '🧙‍♂️'}</div>
+        <div class="sage-message-avatar">$isUser ? 'U' : 'S'</div>
         <div class="sage-message-content">
           <div class="sage-message-bubble">
             ${text ? Markdown.render(text) : ''}
             ${attachmentsHtml}
-            ${isError ? `<button class="sage-retry-btn" data-id="${msg.id}">🔄 重试</button>` : ''}
+            ${isError ? `<button class="sage-retry-btn" data-id="${msg.id}"> 重试</button>` : ''}
           </div>
           <div class="sage-message-actions">
             <span class="sage-message-action">${Utils.formatTime(msg.time)}</span>
@@ -740,13 +740,13 @@ const Chat = {
   renderEmptyState() {
     this.messagesContainer.innerHTML = `
       <div class="sage-empty">
-        <div class="sage-empty-logo">🧙‍♂️</div>
+        <div class="sage-empty-logo">S</div>
         <div class="sage-empty-title">Sage</div>
         <div class="sage-empty-subtitle">你的智能助手，随时为你解答问题、编写代码、分析数据</div>
         <div class="sage-suggestions">
           <div class="sage-suggestion" data-text="你好，请介绍一下自己">👋 你好，请介绍一下自己</div>
           <div class="sage-suggestion" data-text="帮我写一段Python代码">💻 帮我写一段Python代码</div>
-          <div class="sage-suggestion" data-text="解释一下什么是机器学习">🧠 解释什么是机器学习</div>
+          <div class="sage-suggestion" data-text="解释一下什么是机器学习">  解释什么是机器学习</div>
           <div class="sage-suggestion" data-text="总结这篇文章">📝 总结这篇文章</div>
         </div>
       </div>
@@ -764,7 +764,7 @@ const Chat = {
       const typing = document.createElement('div');
       typing.className = 'sage-message sage-typing-indicator';
       typing.innerHTML = `
-        <div class="sage-message-avatar">🧙‍♂️</div>
+        <div class="sage-message-avatar">S</div>
         <div class="sage-message-content">
           <div class="sage-message-bubble">
             <div class="sage-typing">
@@ -924,7 +924,7 @@ const Chat = {
       streamingEl = document.createElement('div');
       streamingEl.className = 'sage-message sage-message--assistant sage-streaming';
       streamingEl.innerHTML = `
-        <div class="sage-avatar">🧙‍♂️</div>
+        <div class="sage-avatar">S</div>
         <div class="sage-bubble">
           <div class="sage-text"></div>
         </div>
@@ -1308,7 +1308,7 @@ const Settings = {
               ✏️ 编辑
             </button>
             <button class="sage-btn sage-btn--sm sage-btn--ghost sage-btn--danger" data-action="delete" data-id="${mcp.id}" title="删除">
-              🗑️ 删除
+               删除
             </button>
           </div>
         </div>
@@ -1586,9 +1586,9 @@ const MemoryViz = {
     const typeIcons = {
       preference: '💚',
       entity: '🔵',
-      fact: '🟡',
+      fact: ' ',
       event: '🩷',
-      unknown: '⚪'
+      unknown: ' '
     };
 
     // 格式化关键词：超过4字换行
@@ -1729,7 +1729,7 @@ const MemoryViz = {
     this.contextMenu.className = 'sage-memory-context-menu';
     this.contextMenu.innerHTML = `
       <div class="sage-memory-context-item sage-memory-context-item--danger" data-action="delete">
-        🗑️ Delete
+         Delete
       </div>
     `;
 

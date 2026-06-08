@@ -30,5 +30,5 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Mark app as ready
   SageCore.State.set('appReady', true);
 
-  console.log('🧙‍♂️ Sage initialized successfully');
+  console.log('Sage initialized successfully');
 });

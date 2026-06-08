@@ -297,7 +297,7 @@ const SageAPI = {
     const messages = {
       timeout: '⏱️ 请求超时，请稍后重试\n\n建议：\n• 检查网络连接\n• 简化问题后重试',
       network: '❌ 无法连接到服务器，请检查后端服务是否运行',
-      cancelled: '⏹️ 生成已停止'
+      cancelled: '  生成已停止'
     };
     return messages[code] || `❌ ${code.startsWith('server_') ? '服务器错误' : '发送失败'}`;
   }
