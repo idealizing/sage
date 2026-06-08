@@ -1,0 +1,27 @@
+{
+  "example-fetch": {
+    "id": "example-fetch",
+    "name": "fetch",
+    "transport_type": "stdio",
+    "command": "npx",
+    "args": [
+      "-y",
+      "mcp-fetch-server"
+    ],
+    "env_vars": {},
+    "url": null,
+    "headers": null,
+    "auto_start": false
+  },
+  "example-remote": {
+    "id": "example-remote",
+    "name": "remote-example",
+    "transport_type": "streamable-http",
+    "command": "remote",
+    "args": [],
+    "env_vars": {},
+    "url": "https://mcp.example.com",
+    "headers": null,
+    "auto_start": false
+  }
+}

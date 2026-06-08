@@ -53,3 +53,6 @@ test_*.py
 # Storage (上传的文档)
 rag/storage/*/
 !rag/storage/.gitkeep
+
+# Runtime MCP configuration (may contain credentials)
+backend/data/mcp/mcp_servers.json
