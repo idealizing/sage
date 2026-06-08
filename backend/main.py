@@ -18,6 +18,7 @@ from api.v1.chat import router as chat_router
 from api.v1.mcp_servers import router as mcp_router
 from api.v1.memory_viz import router as memory_viz_router
 from api.v1.sessions import router as sessions_router
+from api.v1 import router as api_v1_router  # 新增认证和工作空间 API
 from db.connection import pool
 from fastapi.staticfiles import StaticFiles
 
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
     )
 
     # 4. 挂载路由
+    app.include_router(api_v1_router, prefix="/api/v1", tags=["认证与工作空间"])
     app.include_router(oss_router, prefix="/api/v1/oss", tags=["对象存储"])
     app.include_router(sessions_router, prefix="/api/v1", tags=["会话管理"])
     app.include_router(chat_router, prefix="/api/v1/chat", tags=["Agent对话"])
