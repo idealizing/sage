@@ -22,6 +22,7 @@ from api.v1 import router as api_v1_router  # 认证和工作空间 API
 from api.v1.documents import router as documents_router  # 文档管理 API
 from db.connection import pool
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 # MCP
 from agents.mcp.mcp_config import init_mcp_storage
@@ -34,6 +35,7 @@ from agents.memory import init_store, close_store
 from rag.api import router as rag_router
 from api.v1.search import router as search_router
 from api.v1.chat_rag import router as chat_rag_router
+from api.v1.statistics import router as statistics_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -99,6 +101,7 @@ def create_app() -> FastAPI:
     app.include_router(rag_router, prefix="/api/v1", tags=["RAG知识库"])
     app.include_router(search_router, prefix="/api/v1/rag", tags=["RAG检索"])
     app.include_router(chat_rag_router, prefix="/api/v1", tags=["Chat-RAG"])
+    app.include_router(statistics_router, prefix="/api/v1/rag", tags=["统计"])
 
     # 5. 健康检查接口
     @app.get("/", tags=["健康检查"])
@@ -109,7 +112,12 @@ def create_app() -> FastAPI:
             "version": "1.0.0"
         }
 
-    return app
+    # 6. Static files
+    app.mount("/static", StaticFiles(directory="static"), name="static")
+
+    @app.get("/admin/{path:path}")
+    async def admin_pages(path: str):
+        return FileResponse(f"static/admin/{path}")
 
 # 实例化 app
 app = create_app()
