@@ -33,6 +33,7 @@ from agents.memory import init_store, close_store
 # RAG
 from rag.api import router as rag_router
 from api.v1.search import router as search_router
+from api.v1.chat_rag import router as chat_rag_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -97,6 +98,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_viz_router, prefix="/api/v1", tags=["记忆可视化"])
     app.include_router(rag_router, prefix="/api/v1", tags=["RAG知识库"])
     app.include_router(search_router, prefix="/api/v1/rag", tags=["RAG检索"])
+    app.include_router(chat_rag_router, prefix="/api/v1", tags=["Chat-RAG"])
 
     # 5. 健康检查接口
     @app.get("/", tags=["健康检查"])
