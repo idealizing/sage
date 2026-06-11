@@ -7,14 +7,27 @@
 """
 import json
 import os
+import contextvars
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from .schemas import MemoryValue
 from .store import get_store
 from uuid import uuid4
 
-# 固定用户标识（后续升级认证系统）
-DEFAULT_USER_ID = "default"
+# 当前请求的用户 ID，通过 contextvars 实现请求级隔离
+_current_user_id: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "memory_user_id", default="default"
+)
+
+
+def set_memory_user(user_id: str) -> None:
+    """设置当前请求的用户 ID（在每次 Agent 调用前设置）"""
+    _current_user_id.set(user_id)
+
+
+def _ns():
+    """获取当前用户的记忆命名空间"""
+    return ("memories", "user", _current_user_id.get())
 
 
 async def _extract_keyword_with_llm(content: str, memory_type: str) -> str:
@@ -102,7 +115,7 @@ async def save_memory(
     """
     try:
         store = get_store()
-        namespace = ("memories", "user", DEFAULT_USER_ID)
+        namespace = _ns()
         key = str(uuid4())
 
         # 使用LLM提取关键词
@@ -139,7 +152,7 @@ async def search_memory(
     """
     try:
         store = get_store()
-        namespace = ("memories", "user", DEFAULT_USER_ID)
+        namespace = _ns()
 
         results = await store.asearch(namespace, query=query, limit=limit)
 
@@ -175,7 +188,7 @@ async def list_memories(
     """
     try:
         store = get_store()
-        namespace = ("memories", "user", DEFAULT_USER_ID)
+        namespace = _ns()
 
         # search without query returns all (with pagination)
         results = await store.asearch(namespace, limit=100)
@@ -213,7 +226,7 @@ async def delete_memory(key: str) -> str:
     """
     try:
         store = get_store()
-        namespace = ("memories", "user", DEFAULT_USER_ID)
+        namespace = _ns()
 
         await store.adelete(namespace, key)
         return f"记忆 {key} 已删除"

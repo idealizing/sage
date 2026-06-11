@@ -7,7 +7,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from api.v1.mcp_security import require_admin_password, audit_log, optional_admin_password
+from api.v1.mcp_security import require_admin_password, audit_log
 from agents.mcp.mcp_config import mcp_config_manager, MCPServerConfig
 from agents.mcp.mcp_manager import mcp_manager
 
@@ -78,9 +78,9 @@ async def create_mcp_server(
 
 @router.get("", response_model=List[MCPServerResponse])
 async def list_mcp_servers(
-    authorized: bool = Depends(optional_admin_password)
+    authorized: bool = Depends(require_admin_password)
 ):
-    """获取所有 MCP 配置及运行状态（无需密码）"""
+    """获取所有 MCP 配置及运行状态（需要管理员密码）"""
     configs = await mcp_config_manager.get_all()
 
     return [
@@ -103,7 +103,7 @@ async def list_mcp_servers(
 @router.get("/{mcp_id}", response_model=MCPServerResponse)
 async def get_mcp_server(
     mcp_id: str,
-    authorized: bool = Depends(optional_admin_password)
+    authorized: bool = Depends(require_admin_password)
 ):
     """获取单个 MCP 详情（无需密码）"""
     config = await mcp_config_manager.get(mcp_id)
@@ -146,9 +146,9 @@ async def delete_mcp_server(
 @router.post("/{mcp_id}/start")
 async def start_mcp_server(
     mcp_id: str,
-    authorized: bool = Depends(optional_admin_password)
+    authorized: bool = Depends(require_admin_password)
 ):
-    """启动 MCP 服务（无需密码）"""
+    """启动 MCP 服务（需要管理员密码）"""
     config = await mcp_config_manager.get(mcp_id)
     if not config:
         raise HTTPException(404, detail="MCP 配置不存在")
@@ -164,9 +164,9 @@ async def start_mcp_server(
 @router.post("/{mcp_id}/stop")
 async def stop_mcp_server(
     mcp_id: str,
-    authorized: bool = Depends(optional_admin_password)
+    authorized: bool = Depends(require_admin_password)
 ):
-    """停止 MCP 服务（无需密码）"""
+    """停止 MCP 服务（需要管理员密码）"""
     config = await mcp_config_manager.get(mcp_id)
     if not config:
         raise HTTPException(404, detail="MCP 配置不存在")
@@ -181,7 +181,7 @@ async def stop_mcp_server(
 @router.post("/{mcp_id}/restart")
 async def restart_mcp_server(
     mcp_id: str,
-    authorized: bool = Depends(optional_admin_password)
+    authorized: bool = Depends(require_admin_password)
 ):
     """重启 MCP 服务（无需密码）"""
     config = await mcp_config_manager.get(mcp_id)

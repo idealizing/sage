@@ -39,14 +39,6 @@ async def require_admin_password(x_admin_password: Optional[str] = Header(None))
     return True
 
 
-async def optional_admin_password(x_admin_password: Optional[str] = Header(None)):
-    """FastAPI 依赖：可选验证管理密码（不强制）"""
-    # 允许无密码访问，返回 True
-    if x_admin_password and verify_admin_password(x_admin_password):
-        return True
-    return True
-
-
 def audit_log(action: str, details: dict = None):
     """记录敏感操作日志"""
     logger.warning(f"[MCP审计] 操作: {action}, 详情: {details or {}}")

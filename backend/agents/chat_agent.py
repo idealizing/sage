@@ -17,7 +17,7 @@ from langchain_tavily import TavilySearch
 from pydantic import BaseModel, Field
 
 # Memory 工具
-from agents.memory import MEMORY_TOOLS, get_store
+from agents.memory import MEMORY_TOOLS, get_store, set_memory_user
 
 # RAG 工具
 from rag.tools import RAG_TOOLS
@@ -195,13 +195,16 @@ from db.connection import pool
 def init_compiled_agent(
     mcp_tools: List[BaseTool] = None,
     use_checkpointer: bool = True,
-    mcp_names: List[str] = None
+    mcp_names: List[str] = None,
+    user_id: str = "default"
 ):
     """
     初始化 Agent
 
     Args:
         mcp_tools: MCP 工具列表（披露式加载时可为空）
+        mcp_names: MCP 服务名称列表（用于披露式加载）
+        user_id: 当前用户 ID（用于记忆隔离）
         use_checkpointer: 是否使用 checkpointer
         mcp_names: MCP 名称列表（用于系统提示）
     """
@@ -209,6 +212,9 @@ def init_compiled_agent(
         mcp_tools = []
 
     # 合并所有工具：本地工具 + 记忆工具 + RAG 工具 + MCP 工具
+    # 设置记忆用户隔离
+    set_memory_user(user_id)
+
     all_tools = LOCAL_TOOLS + MEMORY_TOOLS + RAG_TOOLS + mcp_tools
     tool_names = [t.name for t in all_tools]
     print(f"🛠️ Agent 装载了 {len(all_tools)} 个工具: {tool_names}")

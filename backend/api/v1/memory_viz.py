@@ -4,11 +4,12 @@
 - 聚类 (HDBSCAN / K-Means)
 - 散点图数据导出
 """
-from fastapi import APIRouter, Query, HTTPException
+from fastapi import APIRouter, Query, HTTPException, Depends
 from typing import Literal
 from pydantic import BaseModel
 from datetime import datetime
 import numpy as np
+from auth import get_current_user
 
 router = APIRouter(prefix="/memory-viz", tags=["记忆可视化"])
 
@@ -170,12 +171,17 @@ def estimate_best_k(points: np.ndarray, max_k: int = 10) -> int:
 
 # ==================== API 端点 ====================
 
+def _user_ns(user_id: str):
+    """构建用户隔离的记忆命名空间"""
+    return ("memories", "user", user_id)
+
 @router.get("/visualize", response_model=VisualizationResponse)
 async def get_visualization(
     method: Literal["pca", "umap", "tsne"] = Query(default="pca", description="降维方法"),
     cluster_method: Literal["hdbscan", "kmeans"] = Query(default="kmeans", description="聚类方法"),
     min_cluster_size: int = Query(default=3, ge=2, description="最小聚类大小"),
-    n_clusters: int | None = Query(default=None, description="K-Means 聚类数（null 自动确定）")
+    n_clusters: int | None = Query(default=None, description="K-Means 聚类数（null 自动确定）"),
+    current_user: dict = Depends(get_current_user)
 ):
     """
     获取记忆可视化数据
@@ -188,9 +194,10 @@ async def get_visualization(
     from agents.memory.store import get_store
 
     store = get_store()
+    namespace = _user_ns(current_user["id"])
 
     # 1. 获取所有记忆
-    memories = await store.asearch(("memories", "user", "default"), limit=1000)
+    memories = await store.asearch(namespace, limit=1000)
 
     if not memories:
         return VisualizationResponse(
@@ -288,12 +295,12 @@ async def get_visualization(
 
 
 @router.get("/stats")
-async def get_memory_stats():
+async def get_memory_stats(current_user: dict = Depends(get_current_user)):
     """获取记忆统计信息"""
     from agents.memory.store import get_store
 
     store = get_store()
-    memories = await store.asearch(("memories", "user", "default"), limit=1000)
+    memories = await store.asearch(_user_ns(current_user["id"]), limit=1000)
 
     if not memories:
         return {"total": 0, "types": {}, "oldest": None, "newest": None}
@@ -317,7 +324,10 @@ async def get_memory_stats():
 
 
 @router.delete("/memories/{memory_key:path}")
-async def delete_memory(memory_key: str):
+async def delete_memory(
+    memory_key: str,
+    current_user: dict = Depends(get_current_user)
+):
     """
     删除指定记忆
     """
@@ -328,10 +338,11 @@ async def delete_memory(memory_key: str):
     decoded_key = urllib.parse.unquote(memory_key)
 
     store = get_store()
+    namespace = _user_ns(current_user["id"])
 
     try:
         # 从记忆存储中删除
-        await store.adelete(("memories", "user", "default"), decoded_key)
+        await store.adelete(namespace, decoded_key)
 
         # 同时删除向量
         await _delete_vector(store, decoded_key)
@@ -548,7 +559,8 @@ async def get_memory_graph(
     top_k: int = Query(default=3, ge=1, le=10, description="每个节点最多保留的边数"),
     method: Literal["pca", "umap", "tsne"] = Query(default="pca", description="降维方法"),
     cluster_method: Literal["hdbscan", "kmeans"] = Query(default="kmeans", description="聚类方法"),
-    n_clusters: int | None = Query(default=None, description="K-Means 聚类数")
+    n_clusters: int | None = Query(default=None, description="K-Means 聚类数"),
+    current_user: dict = Depends(get_current_user)
 ):
     """
     获取记忆图谱数据（节点+边）
@@ -561,9 +573,10 @@ async def get_memory_graph(
     from agents.memory.store import get_store
 
     store = get_store()
+    namespace = _user_ns(current_user["id"])
 
     # 1. 获取所有记忆
-    memories = await store.asearch(("memories", "user", "default"), limit=1000)
+    memories = await store.asearch(namespace, limit=1000)
 
     if not memories:
         return GraphResponse(

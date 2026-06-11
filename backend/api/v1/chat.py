@@ -1,26 +1,34 @@
 import json
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Depends
 from fastapi.responses import StreamingResponse
 from schemas.chat import ChatRequest, ChatResponse
 from agents.mcp.mcp_config import mcp_config_manager
 from agents.mcp.mcp_manager import mcp_manager
 from agents.chat_agent import init_compiled_agent
 from db.connection import pool
+from auth import get_current_user
 import traceback
 
 router = APIRouter()
 
 
 @router.post("/completions", response_model=ChatResponse)
-async def chat_endpoint(request: ChatRequest, fastapi_request: Request):
+async def chat_endpoint(
+    request: ChatRequest,
+    fastapi_request: Request,
+    current_user: dict = Depends(get_current_user)
+):
     try:
+        user_id = current_user["id"]
+        namespaced_thread_id = f"{user_id}:{request.session_id}"
+
         # 披露式加载：获取 MCP 名称列表，不预加载工具
         mcp_names = mcp_manager.get_mcp_names()
 
         # 创建 agent（不预加载 MCP 工具）
-        agent = init_compiled_agent(mcp_tools=[], mcp_names=mcp_names)
+        agent = init_compiled_agent(mcp_tools=[], mcp_names=mcp_names, user_id=user_id)
 
-        config = {"configurable": {"thread_id": request.session_id}}
+        config = {"configurable": {"thread_id": namespaced_thread_id}}
         inputs = {"messages": [("user", request.message)]}
 
         result = await agent.ainvoke(inputs, config=config)
@@ -35,19 +43,26 @@ async def chat_endpoint(request: ChatRequest, fastapi_request: Request):
 
 
 @router.post("/completions/stream")
-async def chat_stream_endpoint(request: ChatRequest, fastapi_request: Request):
+async def chat_stream_endpoint(
+    request: ChatRequest,
+    fastapi_request: Request,
+    current_user: dict = Depends(get_current_user)
+):
     try:
+        user_id = current_user["id"]
+        namespaced_thread_id = f"{user_id}:{request.session_id}"
+
         # 披露式加载：获取 MCP 名称列表和所有工具
         mcp_names = mcp_manager.get_mcp_names()
         mcp_tools = mcp_manager.get_all_tools()
 
         # 创建 agent，传入 MCP 工具（Agent 可通过 list_mcp_tools 发现）
-        agent = init_compiled_agent(mcp_tools=mcp_tools, mcp_names=mcp_names)
+        agent = init_compiled_agent(mcp_tools=mcp_tools, mcp_names=mcp_names, user_id=user_id)
 
-        config = {"configurable": {"thread_id": request.session_id}}
+        config = {"configurable": {"thread_id": namespaced_thread_id}}
         inputs = {"messages": [("user", request.message)]}
 
-        print(f"🔍 Session ID: {request.session_id}")
+        print(f"🔍 User: {user_id}, Session ID: {request.session_id}")
         print(f"🔍 MCP 服务: {mcp_names}")
         print(f"🔍 MCP 工具数: {len(mcp_tools)}")
 

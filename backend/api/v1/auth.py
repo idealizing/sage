@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status, Response
+from fastapi import APIRouter, Depends, HTTPException, status, Response, Request
 from fastapi.responses import JSONResponse
 
 from auth import (
@@ -142,10 +142,17 @@ async def login(response: Response, credentials: UserLogin):
 
 
 @router.post("/refresh", response_model=TokenResponse)
-async def refresh_token(response: Response, request: RefreshTokenRequest):
+async def refresh_token(response: Response, request: Request):
     """Refresh access token"""
+    refresh_token_value = request.cookies.get("refresh_token")
+    if not refresh_token_value:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token not found"
+        )
+
     # Verify refresh token
-    payload = verify_refresh_token(request.refresh_token)
+    payload = verify_refresh_token(refresh_token_value)
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -153,7 +160,7 @@ async def refresh_token(response: Response, request: RefreshTokenRequest):
         )
 
     user_id = payload.get("sub")
-    token_hash = get_token_hash(request.refresh_token)
+    token_hash = get_token_hash(refresh_token_value)
 
     async with pool.connection() as conn:
         # Check if token exists and not revoked
@@ -225,8 +232,20 @@ async def refresh_token(response: Response, request: RefreshTokenRequest):
 
 
 @router.post("/logout")
-async def logout(response: Response, current_user: dict = Depends(get_current_user)):
+async def logout(
+    response: Response,
+    request: Request,
+    current_user: dict = Depends(get_current_user)
+):
     """Logout and revoke refresh token"""
+    refresh_token_value = request.cookies.get("refresh_token")
+    if refresh_token_value:
+        async with pool.connection() as conn:
+            await conn.execute(
+                "UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = %s",
+                (get_token_hash(refresh_token_value),)
+            )
+
     # Clear the refresh token cookie
     response.delete_cookie(key="refresh_token")
 

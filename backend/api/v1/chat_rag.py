@@ -69,8 +69,9 @@ async def chat_with_rag(
                 detail=f"No access to knowledge base {kb_id}"
             )
 
-    # Generate or use session_id
-    session_id = request.session_id or str(uuid.uuid4())
+    # Generate or use session_id (加 user_id 前缀做隔离)
+    raw_session_id = request.session_id or str(uuid.uuid4())
+    session_id = f"{user_id}:{raw_session_id}"
 
     # Save user message
     await citation_service.save_message(session_id, "user", request.message)
@@ -200,8 +201,9 @@ async def chat_with_rag_stream(
                 detail=f"No access to knowledge base {kb_id}"
             )
 
-    # Generate or use session_id
-    session_id = request.session_id or str(uuid.uuid4())
+    # Generate or use session_id (加 user_id 前缀做隔离)
+    raw_session_id = request.session_id or str(uuid.uuid4())
+    session_id = f"{user_id}:{raw_session_id}"
 
     # Save user message
     await citation_service.save_message(session_id, "user", request.message)

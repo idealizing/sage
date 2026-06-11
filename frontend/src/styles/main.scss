@@ -1,0 +1,227 @@
+:root {
+  /* === Colors === */
+  --sage-bg: #0d0d0f;
+  --sage-surface: #16161a;
+  --sage-surface-hover: #1e1e24;
+  --sage-surface-active: #25252d;
+  --sage-surface-elevated: #1a1a20;
+
+  --sage-text-primary: #f0f0f5;
+  --sage-text-secondary: #a0a0b0;
+  --sage-text-tertiary: #6c6c7d;
+  --sage-text-muted: #4a4a5a;
+
+  --sage-accent: #2f6f73;
+  --sage-accent-light: #3d8a8f;
+  --sage-accent-dark: #183f43;
+  --sage-accent-rgb: 47, 111, 115;
+
+  --sage-success: #10b981;
+  --sage-warning: #f59e0b;
+  --sage-error: #ef4444;
+  --sage-info: #3b82f6;
+
+  /* Message Colors */
+  --sage-user-msg: rgba(47, 111, 115, 0.15);
+  --sage-user-msg-border: rgba(47, 111, 115, 0.3);
+  --sage-assistant-msg: rgba(30, 30, 36, 0.8);
+  --sage-assistant-msg-border: rgba(60, 60, 75, 0.5);
+
+  /* === Code Block === */
+  --sage-code-bg: #1a1a20;
+
+  /* === Border Radius === */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  /* === Spacing === */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xl: 24px;
+  --space-2xl: 32px;
+  --space-3xl: 48px;
+
+  /* === Typography === */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', Consolas, Monaco, monospace;
+
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
+
+  --font-normal: 400;
+  --font-medium: 500;
+  --font-semibold: 600;
+  --font-bold: 700;
+
+  /* === Shadows === */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-glow: 0 0 20px rgba(47, 111, 115, 0.15);
+  --shadow-accent: 0 4px 16px rgba(47, 111, 115, 0.25);
+
+  /* === Easing Curves === */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+  /* === Transitions === */
+  --transition-fast: 200ms var(--ease-out);
+  --transition-base: 300ms var(--ease-out);
+  --transition-slow: 500ms var(--ease-out);
+
+  /* === Layout === */
+  --sidebar-width: 280px;
+  --header-height: 64px;
+  --input-max-width: 850px;
+}
+
+/* === Light Theme === */
+[data-theme="light"] {
+  --sage-bg: #f5f5f7;
+  --sage-surface: #ffffff;
+  --sage-surface-hover: #f0f0f2;
+  --sage-surface-active: #e8e8eb;
+  --sage-surface-elevated: #ffffff;
+  --sage-text-primary: #1a1a1f;
+  --sage-text-secondary: #5a5a6e;
+  --sage-text-tertiary: #8a8a9e;
+  --sage-text-muted: #b0b0c0;
+  --sage-user-msg: rgba(47, 111, 115, 0.1);
+  --sage-user-msg-border: rgba(47, 111, 115, 0.2);
+  --sage-assistant-msg: rgba(255, 255, 255, 0.8);
+  --sage-assistant-msg-border: rgba(200, 200, 210, 0.5);
+  --sage-code-bg: #f8f8fa;
+}
+
+/* === Global Reset === */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  background: var(--sage-bg);
+  color: var(--sage-text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* === Scrollbar (hover 时才显示) === */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 3px;
+  transition: background 0.3s;
+}
+
+:hover::-webkit-scrollbar-thumb,
+:focus-within::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.25);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.45);
+}
+
+/* Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+/* === Selection === */
+::selection {
+  background: var(--sage-accent);
+  color: white;
+}
+
+/* === Links === */
+a {
+  color: var(--sage-accent-light);
+  text-decoration: none;
+  transition: color var(--transition-fast);
+}
+
+a:hover {
+  color: var(--sage-accent);
+}
+
+/* === Buttons === */
+button {
+  font-family: inherit;
+  font-size: inherit;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: inherit;
+}
+
+/* === Code === */
+code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--sage-code-bg);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+pre {
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+}
+
+pre code {
+  display: block;
+  padding: 16px;
+  background: var(--sage-code-bg);
+  border-radius: var(--radius-md);
+}
+
+/* === Focus === */
+:focus-visible {
+  outline: 2px solid var(--sage-accent);
+  outline-offset: 2px;
+}
+
+/* === Utility Classes === */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

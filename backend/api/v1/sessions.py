@@ -1,30 +1,45 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from db.connection import pool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from auth import get_current_user
 import json
 
 router = APIRouter()
 
 
+def _namespaced(user_id: str, session_id: str) -> str:
+    """给 thread_id 加 user_id 前缀实现隔离"""
+    return f"{user_id}:{session_id}"
+
+
+def _strip_prefix(user_id: str, thread_id: str) -> str:
+    """去掉 user_id: 前缀，返回原始 session_id"""
+    prefix = f"{user_id}:"
+    if thread_id.startswith(prefix):
+        return thread_id[len(prefix):]
+    return thread_id
+
+
 @router.get("/sessions")
-async def list_sessions():
-    """获取所有会话列表"""
+async def list_sessions(current_user: dict = Depends(get_current_user)):
+    """获取当前用户的会话列表（按 user_id 隔离）"""
+    user_id = current_user["id"]
+    prefix = f"{user_id}:%"
+
     async with pool.connection() as conn:
-        # 查询每个 thread_id 的最新时间戳
         result = await conn.execute("""
             SELECT
                 thread_id,
                 COUNT(*) as checkpoint_count,
                 MAX((checkpoint->>'ts')::text) as latest_time
             FROM checkpoints
-            WHERE thread_id IS NOT NULL AND thread_id != ''
+            WHERE thread_id LIKE %s
             GROUP BY thread_id
             ORDER BY latest_time DESC
-        """)
+        """, (prefix,))
 
         rows = await result.fetchall()
 
-        # 使用 checkpointer 获取每个会话的详细信息
         checkpointer = AsyncPostgresSaver(pool)
 
         sessions = []
@@ -40,7 +55,6 @@ async def list_sessions():
                     channel_values = state.checkpoint.get('channel_values', {})
                     messages = channel_values.get('messages', [])
 
-                    # 找第一条用户消息作为标题
                     title = f'会话 {thread_id[:8]}'
                     for msg in messages:
                         if hasattr(msg, 'type') and msg.type == 'human':
@@ -59,7 +73,7 @@ async def list_sessions():
                             break
 
                     sessions.append({
-                        'id': thread_id,
+                        'id': _strip_prefix(user_id, thread_id),
                         'title': title,
                         'message_count': len(messages),
                         'latest_time': latest_time
@@ -67,53 +81,54 @@ async def list_sessions():
             except Exception as e:
                 print(f"Error loading session {thread_id}: {e}")
                 sessions.append({
-                    'id': thread_id,
+                    'id': _strip_prefix(user_id, thread_id),
                     'title': f'会话 {thread_id[:8]}',
                     'message_count': checkpoint_count,
                     'latest_time': latest_time
                 })
 
-        # 已按时间排序（SQL ORDER BY）
         return {"sessions": sessions}
 
 
 @router.delete("/sessions/{thread_id}")
-async def delete_session(thread_id: str):
-    """删除指定会话及其所有数据"""
+async def delete_session(thread_id: str, current_user: dict = Depends(get_current_user)):
+    """删除指定会话（仅限当前用户）"""
+    user_id = current_user["id"]
+    namespaced_id = _namespaced(user_id, thread_id)
+
     async with pool.connection() as conn:
-        # 检查会话是否存在
         result = await conn.execute(
             "SELECT COUNT(*) FROM checkpoints WHERE thread_id = %s",
-            (thread_id,)
+            (namespaced_id,)
         )
         row = await result.fetchone()
         if row[0] == 0:
             raise HTTPException(status_code=404, detail="会话不存在")
 
-        # 删除 checkpoint_blobs
         await conn.execute(
             "DELETE FROM checkpoint_blobs WHERE thread_id = %s",
-            (thread_id,)
+            (namespaced_id,)
         )
-        # 删除 checkpoint_writes
         await conn.execute(
             "DELETE FROM checkpoint_writes WHERE thread_id = %s",
-            (thread_id,)
+            (namespaced_id,)
         )
-        # 删除 checkpoints
         await conn.execute(
             "DELETE FROM checkpoints WHERE thread_id = %s",
-            (thread_id,)
+            (namespaced_id,)
         )
 
     return {"detail": "会话已删除"}
 
 
 @router.get("/sessions/{thread_id}/messages")
-async def get_session_messages(thread_id: str):
-    """获取指定会话的消息历史"""
+async def get_session_messages(thread_id: str, current_user: dict = Depends(get_current_user)):
+    """获取指定会话的消息历史（仅限当前用户）"""
+    user_id = current_user["id"]
+    namespaced_id = _namespaced(user_id, thread_id)
+
     checkpointer = AsyncPostgresSaver(pool)
-    config = {"configurable": {"thread_id": thread_id}}
+    config = {"configurable": {"thread_id": namespaced_id}}
 
     try:
         state = await checkpointer.aget_tuple(config)
@@ -123,13 +138,11 @@ async def get_session_messages(thread_id: str):
         channel_values = state.checkpoint.get('channel_values', {})
         messages = channel_values.get('messages', [])
 
-        # 转换消息格式
         formatted_messages = []
         for i, msg in enumerate(messages):
             msg_type = getattr(msg, 'type', 'unknown')
             content = getattr(msg, 'content', '')
 
-            # 处理不同消息类型
             if msg_type == 'human':
                 role = 'user'
             elif msg_type == 'ai':
@@ -137,7 +150,6 @@ async def get_session_messages(thread_id: str):
             else:
                 role = msg_type
 
-            # 处理内容（可能是列表）
             if isinstance(content, list):
                 text_parts = []
                 for part in content:

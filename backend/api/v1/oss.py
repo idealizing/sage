@@ -1,11 +1,15 @@
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from services.oss.oss_upload import oss_service
+from auth import get_current_user
 
 router = APIRouter()
 
 # 建议路径改为 /upload，因为前缀通常已经包含 oss 了
 @router.post("/upload")
-async def handle_oss_upload(file: UploadFile = File(...)):
+async def handle_oss_upload(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user)
+):
     # 1. 基础安全检查：比如限制文件超过 50MB
     # file.size 只有在较新版本的 FastAPI/Starlette 中可用
     MAX_SIZE = 50 * 1024 * 1024  # 50MB

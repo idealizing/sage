@@ -1,58 +1,42 @@
+# Dependencies
+frontend/node_modules/
+
+# Build output
+frontend/dist/
+frontend/dist-new/
+
 # Python
 __pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
+*.pyc
+backend/.venv/
 
-# Virtual environments
-.venv/
-venv/
-ENV/
+# Secrets
+backend/.env
+
+# Data & logs
+backend/data/
+backend/backend.log
+*.log
 
 # IDE
-.idea/
 .vscode/
+.idea/
 *.swp
-*.swo
 
-# Environment
-.env
-.env.local
+# Test
+frontend/test-results/
+frontend/playwright.config.js
+frontend/tests/
 
-# OS
-.DS_Store
-Thumbs.db
+# Misc
+frontend/diag_chat.mjs
+frontend/uno.config.ts
+docs/
+performance/
 
-# Logs
-*.log
-logs/
-
-# Test files
-test_*.py
-*_test.py
-
-# Uvicorn
-*.pid
-
-# Storage (上传的文档)
-rag/storage/*/
-!rag/storage/.gitkeep
-
-# Runtime MCP configuration (may contain credentials)
-backend/data/mcp/mcp_servers.json
+# Diagnostic artifacts
+analyze-page.*
+diagnosis-report.json
+*.png
+artifacts/
+backend/tests/
