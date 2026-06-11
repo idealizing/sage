@@ -1,42 +1,48 @@
-# Dependencies
+# Dependencies and virtual environments
 frontend/node_modules/
+backend/.venv/
+.venv/
 
-# Build output
+# Build and caches
 frontend/dist/
 frontend/dist-new/
-
-# Python
 __pycache__/
-*.pyc
-backend/.venv/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
 
-# Secrets
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
 backend/.env
+frontend/.env
+performance/config.yaml
 
-# Data & logs
+# Runtime data and logs
 backend/data/
-backend/backend.log
+var/
 *.log
 
-# IDE
+# Generated reports and diagnostics
+performance/reports/*
+!performance/reports/.gitkeep
+frontend/test-results/
+playwright-report/
+artifacts/
+/*.png
+frontend/tests/**/*.png
+diagnosis-report.json
+analyze-page.*
+
+# Editors and OS
 .vscode/
 .idea/
 *.swp
+.DS_Store
 
-# Test
-frontend/test-results/
-frontend/playwright.config.js
-frontend/tests/
-
-# Misc
-frontend/diag_chat.mjs
-frontend/uno.config.ts
-docs/
-performance/
-
-# Diagnostic artifacts
-analyze-page.*
-diagnosis-report.json
-*.png
-artifacts/
-backend/tests/
+# Python build artifacts
+*.egg-info/
+backend/src/sage_backend.egg-info/
+backend/src/sage.egg-info/

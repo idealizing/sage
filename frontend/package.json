@@ -1,6 +1,6 @@
 {
   "name": "sage-frontend",
-  "version": "1.0.0",
+  "version": "1.0.0-rc.1",
   "type": "module",
   "description": "Sage AI Assistant Frontend",
   "scripts": {
@@ -10,7 +10,8 @@
     "build:test": "vite build --mode test",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit --skipLibCheck",
-    "lint": "eslint . --fix"
+    "lint": "eslint . --fix",
+    "test:e2e": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost playwright test"
   },
   "dependencies": {
     "@vueuse/core": "^11.3.0",
@@ -24,23 +25,14 @@
     "vue-router": "^4.5.1"
   },
   "devDependencies": {
-    "@iconify/json": "^2.2.311",
+    "@playwright/test": "^1.60.0",
     "@types/dompurify": "^3.0.5",
     "@types/node": "^22.15.17",
-    "@unocss/eslint-config": "^66.1.1",
-    "@unocss/preset-icons": "^66.1.1",
-    "@unocss/preset-uno": "^66.1.1",
-    "@unocss/transformer-directives": "^66.1.1",
-    "@unocss/vite": "^66.1.1",
     "@vitejs/plugin-vue": "^5.2.4",
-    "@vitejs/plugin-vue-jsx": "^4.1.2",
     "eslint": "^9.26.0",
     "eslint-plugin-vue": "^10.1.3",
     "sass": "^1.89.0",
     "typescript": "^5.8.3",
-    "unplugin-auto-import": "^19.2.0",
-    "unplugin-icons": "^22.1.0",
-    "unplugin-vue-components": "^28.5.0",
     "vite": "^6.3.5",
     "vue-tsc": "^2.2.10"
   }

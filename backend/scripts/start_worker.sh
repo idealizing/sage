@@ -14,4 +14,4 @@ source .venv/bin/activate
 
 # Run worker
 echo "Starting RAG Worker..."
-python -m rag.workers.ingestion_worker
+python -m sage.modules.knowledge.worker

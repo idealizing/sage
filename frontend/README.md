@@ -1,82 +1,10 @@
-# Sage - 智能助手前端
+# Sage Frontend
 
-Sage 是一个现代化、高性能的 AI 聊天界面，为  sageAgent 提供优雅的用户体验。
-
-## 特性
-
-- 🎨 **现代化设计** - 深色主题，精心设计的视觉层次
-- ⚡ **高性能** - 优化的渲染和状态管理
-- 📱 **响应式布局** - 完美适配桌面和移动设备
-- 🔧 **模块化架构** - 清晰分离的组件和职责
-- 🎯 **完整的 MCP 支持** - 动态 MCP 服务器管理
-- 💾 **本地持久化** - 会话自动保存到 localStorage
-- ⌨️ **键盘友好** - 完整的快捷键支持
-
-## 项目结构
-
-```
-sage/
-├── index.html          # 主入口文件
-├── css/
-│   └── sage.css        # 核心样式系统
-├── js/
-│   ├── sage-core.js    # 状态管理、API、工具函数
-│   ├── sage-ui.js      # UI 组件和交互逻辑
-│   ├── sage-mcp.js     # MCP API 封装
-│   └── sage.js         # 应用入口
-└── README.md
-```
-
-## 技术栈
-
-- **纯原生 JavaScript** - 无需框架，轻量高效
-- **CSS 变量** - 动态主题和一致的 Design Token
-- **模块化架构** - 清晰的分离和可维护性
-- **Marked.js** - Markdown 渲染
-- **Highlight.js** - 代码高亮
-- **DOMPurify** - XSS 防护
-- **Axios** - HTTP 客户端
-
-## 使用
-
-直接在浏览器中打开 `index.html` 文件，或使用本地服务器：
+Vue 3 frontend for Sage. Application bootstrap lives in `src/app`, reusable infrastructure in `src/shared`, and business capabilities in `src/features`.
 
 ```bash
-cd sage
-python -m http.server 8080
+npm install
+npm run dev
+npm run typecheck
+npm run build
 ```
-
-然后访问 http://localhost:8080
-
-## 快捷键
-
-| 快捷键 | 功能 |
-|--------|------|
-| Enter | 发送消息 |
-| Shift + Enter | 换行 |
-| Ctrl/Cmd + V | 粘贴图片 |
-| Esc | 关闭弹窗/侧边栏 |
-
-## 相比旧版本改进
-
-1. **性能优化**
-   - 精简的 DOM 操作
-   - 状态订阅模式避免不必要的重渲染
-   - 优化的滚动和动画
-
-2. **代码组织**
-   - 模块化分离（Core / UI / MCP）
-   - 清晰的职责分离
-   - 更好的可维护性和可扩展性
-
-3. **用户体验**
-   - 更现代的视觉设计
-   - 更流畅的动画过渡
-   - 更好的错误处理
-   - Toast 提示替代 alert
-
-4. **功能增强**
-   - 更好的 MCP 管理界面
-   - 图片预览灯箱
-   - 代码块复制按钮
-   - 会话重命名功能
