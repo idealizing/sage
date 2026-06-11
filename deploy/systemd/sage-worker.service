@@ -1,0 +1,23 @@
+[Unit]
+Description=Sage Knowledge Ingestion Worker
+After=network.target postgresql.service sage-api.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/data/sage/backend
+EnvironmentFile=-/etc/sage/sage.env
+Environment=PATH=/home/ubuntu/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=SAGE_DATA_DIR=/var/lib/sage
+ExecStart=/home/ubuntu/.local/bin/uv run --project /data/sage/backend python -m sage.modules.knowledge.worker
+Restart=always
+RestartSec=5
+StateDirectory=sage
+LimitNOFILE=65535
+TimeoutStartSec=30
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target
