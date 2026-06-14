@@ -80,6 +80,14 @@ class KnowledgeBaseInfo:
     status: str
     role: str
     created_at: Any
+    updated_at: Optional[Any] = None
+    document_count: Optional[int] = None
+    ready_document_count: Optional[int] = None
+    processing_document_count: Optional[int] = None
+    failed_document_count: Optional[int] = None
+    chunk_count: Optional[int] = None
+    total_size_bytes: Optional[int] = None
+    agent_count: Optional[int] = None
 
 
 # =============================================================================
@@ -299,13 +307,14 @@ class KnowledgeService:
     ) -> List[KnowledgeBaseInfo]:
         # For user principals we want full metadata; for agents, only the
         # subset in agents.allowed_kb_ids. In both cases, return the joined
-        # metadata for visibility.
+        # metadata for visibility AND the same aggregation fields the HTTP
+        # ``list_knowledge_bases`` returns (so MCP clients see parity).
 
         if principal.is_user:
             rows = await self._perms.get_user_allowed_knowledge_bases(
                 principal.user_id, workspace_id
             )
-            return [
+            infos = [
                 KnowledgeBaseInfo(
                     id=str(r["id"]),
                     name=r["name"],
@@ -313,35 +322,109 @@ class KnowledgeService:
                     status=r["status"],
                     role=r["role"],
                     created_at=r["created_at"],
+                    updated_at=r.get("updated_at"),
+                )
+                for r in rows
+            ]
+        else:
+            # Agent: intersect allowed_kb_ids with active KBs in workspace
+            accessible = await self._perms.list_accessible_kb_ids(principal, workspace_id)
+            if not accessible:
+                return []
+            async with pool.connection() as conn:
+                rows = await (await conn.execute(
+                    """
+                    SELECT id, name, description, status, created_at, updated_at
+                    FROM knowledge_bases
+                    WHERE workspace_id = %s AND status = 'active' AND id = ANY(%s::uuid[])
+                    ORDER BY created_at DESC
+                    """,
+                    (workspace_id, accessible),
+                )).fetchall()
+            infos = [
+                KnowledgeBaseInfo(
+                    id=str(r[0]),
+                    name=r[1],
+                    description=r[2],
+                    status=r[3],
+                    role="agent",  # agents don't have a per-KB role, but we tag it for the UI
+                    created_at=r[4],
+                    updated_at=r[5],
                 )
                 for r in rows
             ]
 
-        # Agent: intersect allowed_kb_ids with active KBs in workspace
-        accessible = await self._perms.list_accessible_kb_ids(principal, workspace_id)
-        if not accessible:
-            return []
+        if not infos:
+            return infos
+
+        await self._enrich_kbs_with_stats(infos)
+        return infos
+
+    async def _enrich_kbs_with_stats(self, infos: List[KnowledgeBaseInfo]) -> None:
+        """Fill aggregation fields on each ``KnowledgeBaseInfo`` in-place.
+
+        Pulled out of ``list_knowledge_bases`` so unit tests can patch it
+        and avoid hitting the DB. The HTTP list endpoint duplicates this
+        logic directly (it can't easily share the helper because it needs
+        the response on a single connection to keep the snapshot consistent).
+        """
+        kb_ids = [k.id for k in infos]
         async with pool.connection() as conn:
-            rows = await (await conn.execute(
+            doc_rows = await (await conn.execute(
                 """
-                SELECT id, name, description, status, created_at
-                FROM knowledge_bases
-                WHERE workspace_id = %s AND status = 'active' AND id = ANY(%s::uuid[])
-                ORDER BY created_at DESC
+                SELECT knowledge_base_id,
+                       COUNT(*),
+                       COUNT(*) FILTER (WHERE status = 'ready'),
+                       COUNT(*) FILTER (WHERE status IN ('parsing','chunking','embedding')),
+                       COUNT(*) FILTER (WHERE status = 'failed'),
+                       COALESCE(SUM(file_size), 0)
+                FROM documents
+                WHERE knowledge_base_id = ANY(%s::uuid[]) AND deleted_at IS NULL
+                GROUP BY knowledge_base_id
                 """,
-                (workspace_id, accessible),
+                (kb_ids,),
             )).fetchall()
-        return [
-            KnowledgeBaseInfo(
-                id=str(r[0]),
-                name=r[1],
-                description=r[2],
-                status=r[3],
-                role="agent",  # agents don't have a per-KB role, but we tag it for the UI
-                created_at=r[4],
-            )
-            for r in rows
-        ]
+            doc_stats = {str(r[0]): r for r in doc_rows}
+
+            chunk_rows = await (await conn.execute(
+                "SELECT knowledge_base_id, COUNT(*) FROM rag_chunks_new "
+                "WHERE knowledge_base_id = ANY(%s::uuid[]) "
+                "GROUP BY knowledge_base_id",
+                (kb_ids,),
+            )).fetchall()
+            chunk_count = {str(r[0]): int(r[1]) for r in chunk_rows}
+
+            agent_rows = await (await conn.execute(
+                """
+                SELECT kb.id, COUNT(DISTINCT a.id)
+                FROM knowledge_bases kb
+                LEFT JOIN agents a
+                  ON a.workspace_id = kb.workspace_id
+                  AND a.status = 'active'
+                  AND (a.allowed_kb_ids IS NULL OR kb.id = ANY(a.allowed_kb_ids))
+                WHERE kb.id = ANY(%s::uuid[])
+                GROUP BY kb.id
+                """,
+                (kb_ids,),
+            )).fetchall()
+            agent_count = {str(r[0]): int(r[1]) for r in agent_rows}
+
+        for info in infos:
+            ds = doc_stats.get(info.id)
+            if ds:
+                info.document_count = int(ds[1] or 0)
+                info.ready_document_count = int(ds[2] or 0)
+                info.processing_document_count = int(ds[3] or 0)
+                info.failed_document_count = int(ds[4] or 0)
+                info.total_size_bytes = int(ds[5] or 0)
+            else:
+                info.document_count = 0
+                info.ready_document_count = 0
+                info.processing_document_count = 0
+                info.failed_document_count = 0
+                info.total_size_bytes = 0
+            info.chunk_count = chunk_count.get(info.id, 0)
+            info.agent_count = agent_count.get(info.id, 0)
 
     # ---------------- helpers ----------------
 

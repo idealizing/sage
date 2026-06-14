@@ -1,6 +1,6 @@
 # Sage
 
-Sage is a Vue 3 and FastAPI AI assistant organized as a modular monolith.
+[text](artifacts)Sage is a Vue 3 and FastAPI AI assistant organized as a modular monolith.
 
 ## Repository
 

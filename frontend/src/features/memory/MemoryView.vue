@@ -1,209 +1,235 @@
 <script setup lang="ts">
-import { onMounted, ref, nextTick } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useMemoryStore } from '@/features/memory/store'
+import MemoryList from '@/features/memory/components/MemoryList.vue'
+import MemoryDetailDrawer from '@/features/memory/components/MemoryDetailDrawer.vue'
+import MemoryDistribution from '@/features/memory/components/MemoryDistribution.vue'
 
+type TabName = 'list' | 'distribution'
+const VALID: TabName[] = ['list', 'distribution']
+
+const route = useRoute()
+const router = useRouter()
 const memoryStore = useMemoryStore()
-const method = ref<'pca' | 'umap' | 'tsne'>('pca')
-const loading = ref(false)
-const canvasRef = ref<HTMLCanvasElement>()
-const tooltip = ref<{ x: number; y: number; content: string } | null>(null)
 
-onMounted(async () => {
-  await memoryStore.loadStats()
+const activeTab = ref<TabName>(
+  (VALID.includes(route.query.tab as TabName) ? (route.query.tab as TabName) : 'list')
+)
+
+const drawerOpen = ref(false)
+const drawerKey = ref<string | null>(null)
+
+function setTab(t: TabName) {
+  activeTab.value = t
+  router.replace({ query: { ...route.query, tab: t } })
+}
+
+// 浏览器前进/后退 → 反向同步
+watch(() => route.query.tab, (t) => {
+  if (t && VALID.includes(t as TabName)) {
+    activeTab.value = t as TabName
+  } else if (!t) {
+    activeTab.value = 'list'
+  }
 })
 
-async function loadViz() {
-  loading.value = true
+onMounted(async () => {
+  // Stats are used by the list tab's header; load once on mount.
+  await memoryStore.loadStats()
+  if (activeTab.value === 'list') {
+    void memoryStore.loadList()
+  }
+})
+
+// 切换到 list tab 时,如果还没加载过,做一次加载
+watch(activeTab, (t) => {
+  if (t === 'list' && memoryStore.memories.length === 0 && !memoryStore.isLoadingList) {
+    void memoryStore.loadList()
+  }
+})
+
+function openDetail(key: string) {
+  drawerKey.value = key
+  drawerOpen.value = true
+}
+function closeDetail() {
+  drawerOpen.value = false
+  drawerKey.value = null
+}
+
+// --- Stats header (driven by /memories/stats) ---
+const stats = computed(() => memoryStore.stats)
+const TYPE_LABEL: Record<string, string> = {
+  preference: '偏好', fact: '事实', entity: '实体', event: '事件',
+}
+function typeLabel(t: string) { return TYPE_LABEL[t] || t }
+
+// --- "+ 新建记忆" inline form ---
+const showCreate = ref(false)
+const newContent = ref('')
+const newType = ref<'entity' | 'preference' | 'fact' | 'event'>('fact')
+const newConfidence = ref(0.8)
+const creating = ref(false)
+const createError = ref<string | null>(null)
+
+async function onCreate() {
+  if (!newContent.value.trim()) return
+  creating.value = true
+  createError.value = null
   try {
-    await memoryStore.loadVisualization(method.value)
-    await nextTick()
-    drawScatter()
+    await memoryStore.createMemory({
+      content: newContent.value.trim(),
+      type: newType.value,
+      confidence: newConfidence.value,
+    })
+    newContent.value = ''
+    showCreate.value = false
+  } catch (e: any) {
+    createError.value = e?.message || '创建失败'
   } finally {
-    loading.value = false
+    creating.value = false
   }
-}
-
-const CLUSTER_COLORS = [
-  '#5470c6', '#91cc75', '#fac858', '#ee6666', '#73c0de',
-  '#3ba272', '#fc8452', '#9a60b4', '#ea7ccc', '#48b8d0'
-]
-
-function drawScatter() {
-  const c = canvasRef.value
-  if (!c || !memoryStore.memories.length) return
-  const ctx = c.getContext('2d')!
-  const W = c.width = c.offsetWidth * 2
-  const H = c.height = c.offsetHeight * 2
-  ctx.scale(2, 2)
-  ctx.clearRect(0, 0, W, H)
-
-  const pad = 30
-  const pw = c.offsetWidth - pad * 2
-  const ph = c.offsetHeight - pad * 2
-
-  // 坐标轴
-  ctx.strokeStyle = '#444'
-  ctx.lineWidth = 0.5
-  ctx.beginPath()
-  ctx.moveTo(pad, pad); ctx.lineTo(pad, pad + ph)
-  ctx.lineTo(pad + pw, pad + ph)
-  ctx.stroke()
-
-  // 画点
-  const pts = memoryStore.memories
-  for (const p of pts) {
-    const cx = pad + p.x * pw
-    const cy = pad + (1 - p.y) * ph
-    const color = CLUSTER_COLORS[p.cluster % CLUSTER_COLORS.length] || '#999'
-    ctx.fillStyle = color
-    ctx.beginPath()
-    ctx.arc(cx, cy, 4, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = 'rgba(0,0,0,0.3)'
-    ctx.lineWidth = 0.5
-    ctx.stroke()
-  }
-}
-
-function onCanvasHover(e: MouseEvent) {
-  const c = canvasRef.value
-  if (!c) return
-  const rect = c.getBoundingClientRect()
-  const mx = (e.clientX - rect.left) / rect.width
-  const my = 1 - (e.clientY - rect.top) / rect.height
-  let closest = ''
-  let minDist = 0.05
-  for (const p of memoryStore.memories) {
-    const dx = p.x - mx; const dy = p.y - my
-    const d = Math.sqrt(dx * dx + dy * dy)
-    if (d < minDist) { minDist = d; closest = p.content }
-  }
-  if (closest) {
-    tooltip.value = { x: e.clientX - rect.left, y: e.clientY - rect.top, content: closest.slice(0, 80) }
-  } else {
-    tooltip.value = null
-  }
-}
-
-function getTypeLabel(t: string) {
-  const map: Record<string, string> = {
-    entity: '实体', preference: '偏好', fact: '事实',
-    event: '事件', unknown: '其他'
-  }
-  return map[t] || t
 }
 </script>
 
 <template>
   <div class="memory-view">
-    <div class="memory-header">
-      <h2>记忆管理</h2>
+    <header class="head">
+      <div>
+        <h2>记忆管理</h2>
+        <p class="muted">长期记忆跨会话保留。可在此查阅、编辑、删除、或手动新建。</p>
+      </div>
+      <button class="sage-btn-primary" @click="showCreate = !showCreate">
+        {{ showCreate ? '取消' : '+ 新建记忆' }}
+      </button>
+    </header>
+
+    <!-- Stats strip -->
+    <div class="stats-strip" v-if="stats">
+      <div class="stat-cell">
+        <div class="num">{{ stats.total }}</div>
+        <div class="lbl">总记忆数</div>
+      </div>
+      <div class="stat-cell" v-for="(count, t) in stats.types" :key="t">
+        <div class="num">{{ count }}</div>
+        <div class="lbl">{{ typeLabel(String(t)) }}</div>
+      </div>
+      <div class="stat-cell" v-for="(count, s) in stats.sources" :key="s">
+        <div class="num">{{ count }}</div>
+        <div class="lbl">来源 {{ s }}</div>
+      </div>
     </div>
 
-    <!-- Stats -->
-    <div class="stats-cards" v-if="memoryStore.stats">
-      <div class="stat-card">
-        <div class="stat-value">{{ memoryStore.stats.total }}</div>
-        <div class="stat-label">总记忆数</div>
-      </div>
-      <div class="stat-card" v-for="(count, type) in memoryStore.stats.types" :key="type">
-        <div class="stat-value">{{ count }}</div>
-        <div class="stat-label">{{ getTypeLabel(type) }}</div>
-      </div>
-    </div>
-    <div v-else class="stats-loading">
-      <p>加载记忆统计中...</p>
-      <button class="sage-btn-primary" @click="memoryStore.loadStats()">重新加载</button>
-    </div>
-
-    <!-- Visualization -->
-    <div class="viz-section" v-if="memoryStore.stats && memoryStore.stats.total > 0">
-      <h3>记忆可视化</h3>
-      <div class="viz-controls">
-        <select v-model="method">
-          <option value="pca">PCA (最快)</option>
-          <option value="umap">UMAP (效果好)</option>
-          <option value="tsne">t-SNE (小数据)</option>
-        </select>
-        <button class="sage-btn-primary" @click="loadViz" :disabled="loading">
-          {{ loading ? '加载中...' : '加载可视化' }}
+    <!-- Create form -->
+    <div v-if="showCreate" class="create-form">
+      <h4>新建记忆</h4>
+      <textarea v-model="newContent" rows="3" placeholder="内容..."></textarea>
+      <div class="form-row">
+        <label>
+          <span>类型</span>
+          <select v-model="newType">
+            <option value="fact">事实</option>
+            <option value="preference">偏好</option>
+            <option value="entity">实体</option>
+            <option value="event">事件</option>
+          </select>
+        </label>
+        <label>
+          <span>置信度 {{ Math.round(newConfidence * 100) }}%</span>
+          <input type="range" min="0" max="1" step="0.05" v-model.number="newConfidence" />
+        </label>
+        <button class="sage-btn-primary" @click="onCreate" :disabled="creating || !newContent.trim()">
+          {{ creating ? '创建中…' : '保存' }}
         </button>
       </div>
-
-      <!-- Scatter plot -->
-      <div class="scatter-container" v-if="memoryStore.memories.length > 0" @mousemove="onCanvasHover" @mouseleave="tooltip = null">
-        <canvas ref="canvasRef" class="scatter-canvas" />
-        <div v-if="tooltip" class="scatter-tooltip" :style="{ left: tooltip.x + 12 + 'px', top: tooltip.y - 8 + 'px' }">{{ tooltip.content }}</div>
-      </div>
-
-      <!-- Memory list -->
-      <div class="memory-list" v-if="memoryStore.memories.length > 0">
-        <div class="memory-count">共 {{ memoryStore.memories.length }} 条记忆</div>
-        <div v-for="m in memoryStore.memories.slice(0, 50)" :key="m.memory_key" class="memory-item">
-          <div class="memory-header">
-            <span class="memory-type">{{ getTypeLabel(m.type) }}</span>
-            <span class="memory-keyword" v-if="m.keyword">{{ m.keyword }}</span>
-            <span class="memory-confidence">{{ (m.confidence * 100).toFixed(0) }}%</span>
-          </div>
-          <div class="memory-content">{{ m.content }}</div>
-          <button class="memory-delete" @click="memoryStore.deleteMemory(m.memory_key)">删除</button>
-        </div>
-      </div>
-      <div v-else-if="!loading" class="memory-empty">
-        点击「加载可视化」查看记忆分布
-      </div>
+      <p v-if="createError" class="form-err">{{ createError }}</p>
     </div>
+
+    <!-- Tabs -->
+    <nav class="tabs" role="tablist">
+      <button
+        v-for="t in (['list', 'distribution'] as TabName[])"
+        :key="t"
+        role="tab"
+        :aria-selected="activeTab === t"
+        class="tab"
+        :class="{ active: activeTab === t }"
+        @click="setTab(t)"
+      >{{ t === 'list' ? '记忆列表' : '分布分析' }}</button>
+    </nav>
+
+    <div class="tab-content">
+      <MemoryList v-if="activeTab === 'list'" @open-detail="openDetail" />
+      <MemoryDistribution v-else @open-detail="openDetail" />
+    </div>
+
+    <MemoryDetailDrawer
+      :open="drawerOpen"
+      :memory-key="drawerKey"
+      @close="closeDetail"
+    />
   </div>
 </template>
 
 <style lang="scss" scoped>
-.memory-view { max-width: 900px; margin: 0 auto; padding: var(--space-lg); }
-.memory-header { margin-bottom: var(--space-xl); h2 { margin: 0; font-size: var(--text-2xl); } }
+.memory-view { max-width: 1100px; margin: 0 auto; padding: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-md); }
+.head {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-md);
+  h2 { margin: 0 0 4px; font-size: var(--text-2xl); }
+  .muted { margin: 0; color: var(--sage-text-tertiary); font-size: var(--text-sm); }
+}
 
-.stats-cards { display: flex; gap: var(--space-md); margin-bottom: var(--space-xl); flex-wrap: wrap; }
-.stat-card {
+.stats-strip {
+  display: flex; gap: var(--space-md); flex-wrap: wrap;
+  padding: var(--space-md);
   background: var(--sage-surface); border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-lg); padding: var(--space-lg); text-align: center;
-  min-width: 100px;
-  .stat-value { font-size: var(--text-2xl); font-weight: var(--font-bold); }
-  .stat-label { font-size: var(--text-xs); color: var(--sage-text-tertiary); margin-top: 4px; }
+  border-radius: var(--radius-md);
 }
-.stats-loading { text-align: center; padding: var(--space-3xl); color: var(--sage-text-muted); }
+.stat-cell { min-width: 90px; text-align: center; padding: 0 var(--space-sm); }
+.stat-cell .num { font-size: var(--text-xl); font-weight: var(--font-bold); color: var(--sage-text-primary); }
+.stat-cell .lbl { font-size: var(--text-xs); color: var(--sage-text-tertiary); margin-top: 2px; }
 
-.viz-section { margin-top: var(--space-xl); h3 { font-size: var(--text-lg); margin-bottom: var(--space-md); } }
-.viz-controls { display: flex; gap: var(--space-sm); margin-bottom: var(--space-lg);
-  select { padding: var(--space-sm); background: var(--sage-surface); border: 1px solid var(--sage-surface-active); border-radius: var(--radius-md); color: var(--sage-text-primary); }
-}
-
-.memory-count { font-size: var(--text-sm); color: var(--sage-text-tertiary); margin-bottom: var(--space-sm); }
-.memory-list { display: flex; flex-direction: column; gap: var(--space-sm); }
-.memory-item {
+.create-form {
   background: var(--sage-surface); border: 1px solid var(--sage-surface-active);
   border-radius: var(--radius-md); padding: var(--space-md);
-  position: relative;
+  display: flex; flex-direction: column; gap: var(--space-sm);
+  h4 { margin: 0; font-size: var(--text-sm); color: var(--sage-text-tertiary); }
+  textarea {
+    width: 100%; padding: var(--space-sm); background: var(--sage-bg);
+    border: 1px solid var(--sage-surface-active); border-radius: var(--radius-sm);
+    color: var(--sage-text-primary); font-size: var(--text-sm); font-family: inherit; resize: vertical;
+  }
+  .form-row { display: flex; gap: var(--space-md); align-items: center; flex-wrap: wrap; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-xs); color: var(--sage-text-tertiary); }
+  select, input[type="range"] {
+    padding: 4px 8px; background: var(--sage-bg);
+    border: 1px solid var(--sage-surface-active); border-radius: var(--radius-sm);
+    color: var(--sage-text-primary); font-size: var(--text-sm);
+  }
+  input[type="range"] { width: 160px; padding: 0; }
+  .form-err { color: var(--sage-error); font-size: var(--text-xs); margin: 0; }
 }
-.memory-header { display: flex; gap: var(--space-sm); align-items: center; margin-bottom: 4px; }
-.memory-type { font-size: var(--text-xs); padding: 1px 6px; background: var(--sage-accent); color: white; border-radius: var(--radius-full); }
-.memory-keyword { font-size: var(--text-xs); color: var(--sage-accent-light); }
-.memory-confidence { font-size: var(--text-xs); color: var(--sage-text-muted); margin-left: auto; }
-.memory-content { font-size: var(--text-sm); color: var(--sage-text-secondary); line-height: 1.5; }
-.memory-delete {
-  position: absolute; top: var(--space-sm); right: var(--space-sm);
-  font-size: var(--text-xs); color: var(--sage-error); cursor: pointer;
-  opacity: 0; transition: opacity 0.2s;
-  &:hover { text-decoration: underline; }
+
+.tabs {
+  display: flex; gap: var(--space-xs);
+  border-bottom: 1px solid var(--sage-surface-active);
+  margin-top: var(--space-sm);
 }
-.memory-item:hover .memory-delete { opacity: 1; }
-.memory-empty { text-align: center; color: var(--sage-text-muted); padding: var(--space-xl); }
+.tab {
+  padding: var(--space-sm) var(--space-md);
+  background: transparent; border: none; cursor: pointer;
+  font-size: var(--text-sm); color: var(--sage-text-tertiary);
+  border-bottom: 2px solid transparent; margin-bottom: -1px;
+  &:hover { color: var(--sage-text-primary); }
+  &.active { color: var(--sage-accent-light); border-bottom-color: var(--sage-accent); }
+}
+.tab-content { padding-top: var(--space-sm); }
 
 .sage-btn-primary {
-  padding: var(--space-sm) var(--space-lg); background: var(--sage-accent); color: white;
-  border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer;
+  padding: 8px 16px; background: var(--sage-accent); color: white;
+  border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; border: none;
   &:hover:not(:disabled) { background: var(--sage-accent-light); }
   &:disabled { opacity: 0.5; cursor: not-allowed; }
 }
-
-.scatter-container { position: relative; margin-bottom: var(--space-lg); background: var(--sage-surface); border: 1px solid var(--sage-surface-active); border-radius: var(--radius-lg); overflow: hidden; }
-.scatter-canvas { width: 100%; height: 400px; display: block; cursor: crosshair; }
-.scatter-tooltip { position: absolute; background: rgba(0,0,0,0.85); color: #fff; padding: 4px 10px; border-radius: 4px; font-size: 12px; pointer-events: none; max-width: 300px; }
 </style>

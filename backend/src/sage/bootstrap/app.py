@@ -22,6 +22,7 @@ from sage.modules.mcp.servers_api import router as mcp_router
 from sage.modules.mcp_server.api import router as sage_mcp_router
 from sage.modules.mcp_server.mount import build_mcp_subapp
 from sage.modules.memory.api import router as memory_router
+from sage.modules.memory.memories_api import router as memories_router
 from sage.modules.memory import close_store, init_store
 from sage.modules.workspaces.api import router as workspaces_router
 
@@ -77,6 +78,7 @@ def create_app() -> FastAPI:
         documents_router,
         sessions_router,
         mcp_router,
+        memories_router,
         memory_router,
         sage_mcp_router,
     ):

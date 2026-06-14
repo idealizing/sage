@@ -328,25 +328,26 @@ async def delete_memory(
     memory_key: str,
     current_user: dict = Depends(get_current_user)
 ):
-    """
-    删除指定记忆
-    """
-    from sage.modules.memory.store import get_store
-    import urllib.parse
+    """删除指定记忆 (legacy path).
 
-    # 解码 URL 编码的 key
+    Delegates to ``MemoryService.delete`` so the vector-row cleanup stays
+    in one place — the previous inline ``_delete_vector`` opened a
+    side-channel psycopg connection that bypassed the shared pool and
+    audit log. New callers should use ``DELETE /api/v1/memories/{key}``
+    instead; this endpoint is kept as a backwards-compatible shim until
+    the frontend is migrated.
+    """
+    import urllib.parse
+    from sage.modules.knowledge.services.principal import Principal
+    from sage.modules.memory.memory_service import memory_service
+
     decoded_key = urllib.parse.unquote(memory_key)
 
-    store = get_store()
-    namespace = _user_ns(current_user["id"])
-
     try:
-        # 从记忆存储中删除
-        await store.adelete(namespace, decoded_key)
-
-        # 同时删除向量
-        await _delete_vector(store, decoded_key)
-
+        await memory_service.delete(
+            decoded_key,
+            principal=Principal.user(current_user["id"], source="web"),
+        )
         return {"success": True, "message": f"Memory '{decoded_key}' deleted"}
     except Exception as e:
         raise HTTPException(500, f"删除失败: {str(e)}")

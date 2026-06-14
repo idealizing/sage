@@ -232,6 +232,14 @@ class RAGWorker:
             chunk_texts = [chunk.content for chunk in chunk_result.chunks]
 
             # Generate embeddings
+            # Mirror the stage transition on `documents.status` so management
+            # UIs (KB list aggregations, document table pills) see the
+            # 'embedding' state — previously this value was only on rag_jobs
+            # and never surfaced via the doc row.
+            await conn.execute(
+                "UPDATE documents SET status = 'embedding' WHERE id = %s",
+                (document_id,)
+            )
             await conn.execute(
                 "UPDATE rag_jobs SET progress = 50, current_stage = 'embedding' WHERE id = %s",
                 (job_id,)

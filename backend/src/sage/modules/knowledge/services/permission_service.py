@@ -97,9 +97,15 @@ class PermissionService:
             return row[0] if row else None
 
     async def get_user_allowed_knowledge_bases(
-        self, user_id: str, workspace_id: str
+        self, user_id: str, workspace_id: str, include_archived: bool = False
     ) -> List[dict]:
-        """Get all knowledge bases user can access in a workspace"""
+        """Get all knowledge bases user can access in a workspace.
+
+        ``include_archived=False`` (default) returns only active KBs — backwards
+        compatible with the original signature. Set to True to include archived
+        KBs (used by the Phase 1 management UI's archived filter).
+        """
+        status_filter = "kb.status IN ('active', 'archived')" if include_archived else "kb.status = 'active'"
         async with pool.connection() as conn:
             # Get knowledge bases where user is:
             # 1. workspace owner/admin (full access), OR
@@ -107,8 +113,8 @@ class PermissionService:
             # 使用 GROUP BY 而非 DISTINCT,允许 ORDER BY 引用未在 SELECT 中的列;
             # 同时把 created_at 一并返回(供上层按时间排序展示)。
             result = await conn.execute(
-                """
-                SELECT kb.id, kb.name, kb.description, kb.status,
+                f"""
+                SELECT kb.id, kb.name, kb.description, kb.status, kb.updated_at,
                        COALESCE(
                          CASE
                            WHEN MAX(wm.role) IN ('owner', 'admin') THEN MAX(wm.role)
@@ -121,12 +127,12 @@ class PermissionService:
                 JOIN workspaces w ON w.id = kb.workspace_id
                 LEFT JOIN workspace_members wm ON wm.workspace_id = w.id AND wm.user_id = %s
                 LEFT JOIN knowledge_base_members kbm ON kbm.knowledge_base_id = kb.id AND kbm.user_id = %s
-                WHERE kb.workspace_id = %s AND kb.status = 'active'
+                WHERE kb.workspace_id = %s AND {status_filter}
                   AND (
                     (wm.role IN ('owner', 'admin')) OR  -- workspace admin has full access
                     (kbm.user_id IS NOT NULL)  -- explicitly added to KB
                   )
-                GROUP BY kb.id, kb.name, kb.description, kb.status
+                GROUP BY kb.id, kb.name, kb.description, kb.status, kb.updated_at
                 ORDER BY created_at DESC
                 """,
                 (user_id, user_id, workspace_id)
@@ -138,8 +144,9 @@ class PermissionService:
                     "name": row[1],
                     "description": row[2],
                     "status": row[3],
-                    "role": row[4],
-                    "created_at": row[5]
+                    "updated_at": row[4],
+                    "role": row[5],
+                    "created_at": row[6]
                 }
                 for row in rows
             ]

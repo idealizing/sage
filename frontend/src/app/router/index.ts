@@ -24,9 +24,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/features/chat/ChatView.vue')
   },
   {
+    // Phase 1 #2: 纯检索已内嵌为 KB 详情「检索测试」tab,这里把旧路径
+    // 重定向到 /knowledge/:kbId?tab=search。query 用函数式 redirect 透传。
     path: '/knowledge/:kbId/search',
-    name: 'knowledge-search',
-    component: () => import('@/features/knowledge/KBSearchView.vue')
+    redirect: to => ({
+      path: `/knowledge/${to.params.kbId}`,
+      query: { tab: 'search', ...(to.query || {}) }
+    })
   },
   {
     path: '/knowledge/:kbId/documents/:docId',

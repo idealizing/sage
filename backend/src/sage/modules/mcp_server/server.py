@@ -132,6 +132,14 @@ def _kb_to_dict(kb) -> Dict[str, Any]:
         "status": kb.status,
         "role": kb.role,
         "created_at": str(kb.created_at) if kb.created_at else None,
+        "updated_at": str(kb.updated_at) if kb.updated_at else None,
+        "document_count": kb.document_count,
+        "ready_document_count": kb.ready_document_count,
+        "processing_document_count": kb.processing_document_count,
+        "failed_document_count": kb.failed_document_count,
+        "chunk_count": kb.chunk_count,
+        "total_size_bytes": kb.total_size_bytes,
+        "agent_count": kb.agent_count,
     }
 
 

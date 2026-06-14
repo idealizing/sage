@@ -69,3 +69,61 @@ class MemorySearchResult(BaseModel):
     confidence: float
     score: Optional[float] = None
     created_at: Optional[datetime] = None
+
+
+# ----- Management API schemas (new in stage11+) -----
+
+
+class MemoryDetail(BaseModel):
+    """Full memory record returned by /api/v1/memories.
+
+    ``source`` is derived from ``metadata.source`` (chat / mcp / web) when
+    the write call provided it; otherwise None. ``score`` is non-None only
+    on similarity-ranked list responses (when ``query`` was given).
+    """
+
+    key: str
+    type: Literal["entity", "preference", "fact", "event"]
+    content: str
+    keyword: str = ""
+    confidence: float = 0.8
+    source_session: Optional[str] = None
+    source: Optional[str] = None
+    entities: List[str] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+    updated_at: str
+    score: Optional[float] = None
+
+
+class MemoryListResponse(BaseModel):
+    items: List[MemoryDetail]
+    total: int
+    page: int
+    page_size: int
+
+
+class MemoryStatsResponse(BaseModel):
+    total: int
+    types: Dict[str, int]
+    sources: Dict[str, int]
+    oldest: Optional[str] = None
+    newest: Optional[str] = None
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str = Field(..., min_length=1)
+    type: Literal["entity", "preference", "fact", "event"] = "fact"
+    confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    source_session: Optional[str] = None
+    entities: Optional[List[str]] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class MemoryUpdateRequest(BaseModel):
+    """All fields optional; only the non-None ones are applied."""
+
+    content: Optional[str] = Field(None, min_length=1)
+    confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+    entities: Optional[List[str]] = None
+    metadata: Optional[Dict[str, Any]] = None

@@ -27,7 +27,13 @@ class KnowledgeBaseUpdate(BaseModel):
 
 
 class KnowledgeBaseResponse(BaseModel):
-    """Knowledge base response"""
+    """Knowledge base response.
+
+    Aggregation fields (document_count, ready_document_count, etc.) are
+    populated by the list endpoint via batched aggregation queries; on the
+    single-KB endpoints (get/update/create) they are None unless explicitly
+    fetched separately. Frontend should treat them as optional.
+    """
     id: str
     workspace_id: str
     name: str
@@ -35,6 +41,14 @@ class KnowledgeBaseResponse(BaseModel):
     status: str
     role: str
     created_at: datetime
+    updated_at: Optional[datetime] = None
+    document_count: Optional[int] = None
+    ready_document_count: Optional[int] = None
+    processing_document_count: Optional[int] = None
+    failed_document_count: Optional[int] = None
+    chunk_count: Optional[int] = None
+    total_size_bytes: Optional[int] = None
+    agent_count: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -60,13 +74,112 @@ class InviteKBMemberRequest(BaseModel):
     role: str = Field(..., pattern=r"^(owner|editor|viewer)$")
 
 
+_EMPTY_KB_STATS: dict = {
+    "document_count": 0,
+    "ready_document_count": 0,
+    "processing_document_count": 0,
+    "failed_document_count": 0,
+    "total_size_bytes": 0,
+    "chunk_count": 0,
+    "agent_count": 0,
+}
+
+
+async def _aggregate_kb_stats(kb_ids: List[str]) -> dict[str, dict]:
+    """Compute per-KB aggregation stats in one round-trip per aggregate.
+
+    Returns ``{kb_id: {document_count, ready_document_count,
+    processing_document_count, failed_document_count, total_size_bytes,
+    chunk_count, agent_count}}``. Missing kb_ids get the zero-default
+    via ``_EMPTY_KB_STATS`` at the call site.
+
+    Shared by ``list_knowledge_bases`` and ``get_knowledge_base`` so the
+    single-KB GET returns the same shape the management UI expects on
+    direct refresh of /knowledge/:kbId.
+    """
+    if not kb_ids:
+        return {}
+
+    stats_by_kb: dict[str, dict] = {kb_id: dict(_EMPTY_KB_STATS) for kb_id in kb_ids}
+
+    async with pool.connection() as conn:
+        # 1. Document counts by status per KB. The 'embedding' state is
+        # written by worker.py between chunking and ready (stage11), so it
+        # belongs in the processing bucket alongside parsing/chunking.
+        doc_rows = await (await conn.execute(
+            """
+            SELECT knowledge_base_id,
+                   COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE status = 'ready') AS ready,
+                   COUNT(*) FILTER (WHERE status IN ('parsing','chunking','embedding')) AS processing,
+                   COUNT(*) FILTER (WHERE status = 'failed') AS failed,
+                   COALESCE(SUM(file_size), 0) AS total_size
+            FROM documents
+            WHERE knowledge_base_id = ANY(%s::uuid[]) AND deleted_at IS NULL
+            GROUP BY knowledge_base_id
+            """,
+            (kb_ids,),
+        )).fetchall()
+        for r in doc_rows:
+            stats_by_kb[str(r[0])].update({
+                "document_count": int(r[1] or 0),
+                "ready_document_count": int(r[2] or 0),
+                "processing_document_count": int(r[3] or 0),
+                "failed_document_count": int(r[4] or 0),
+                "total_size_bytes": int(r[5] or 0),
+            })
+
+        # 2. Chunk count per KB
+        chunk_rows = await (await conn.execute(
+            "SELECT knowledge_base_id, COUNT(*) FROM rag_chunks_new "
+            "WHERE knowledge_base_id = ANY(%s::uuid[]) "
+            "GROUP BY knowledge_base_id",
+            (kb_ids,),
+        )).fetchall()
+        for r in chunk_rows:
+            kb_id_str = str(r[0])
+            if kb_id_str in stats_by_kb:
+                stats_by_kb[kb_id_str]["chunk_count"] = int(r[1] or 0)
+
+        # 3. Agent count per KB. NULL allowed_kb_ids = "all KBs in workspace"
+        # for that agent; explicit array = subset. ``kb.status = 'active'``
+        # in the JOIN mirrors ``permission_service._can_agent_access_kb``:
+        # archived KBs are not accessible to any agent (including those with
+        # NULL allowed_kb_ids), so they must report ``agent_count = 0``.
+        agent_rows = await (await conn.execute(
+            """
+            SELECT kb.id AS kb_id, COUNT(DISTINCT a.id) AS agent_count
+            FROM knowledge_bases kb
+            LEFT JOIN agents a
+              ON a.workspace_id = kb.workspace_id
+              AND a.status = 'active'
+              AND kb.status = 'active'
+              AND (a.allowed_kb_ids IS NULL OR kb.id = ANY(a.allowed_kb_ids))
+            WHERE kb.id = ANY(%s::uuid[])
+            GROUP BY kb.id
+            """,
+            (kb_ids,),
+        )).fetchall()
+        for r in agent_rows:
+            kb_id_str = str(r[0])
+            if kb_id_str in stats_by_kb:
+                stats_by_kb[kb_id_str]["agent_count"] = int(r[1] or 0)
+
+    return stats_by_kb
+
+
 @router.get("/workspaces/{workspace_id}/knowledge-bases", response_model=List[KnowledgeBaseResponse])
 async def list_knowledge_bases(
     workspace_id: str,
+    include_archived: bool = False,
     current_user: dict = Depends(get_current_user)
 ):
-    """List knowledge bases in a workspace"""
-    # Check workspace access
+    """List knowledge bases in a workspace with per-KB aggregated stats.
+
+    Stats fields (document_count, ready/pending/failed counts, chunk_count,
+    total_size_bytes, agent_count) are computed via ``_aggregate_kb_stats``
+    — three batched aggregation queries on the same connection.
+    """
     if not await permission_service.can_access_workspace(current_user["id"], workspace_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -74,8 +187,14 @@ async def list_knowledge_bases(
         )
 
     knowledge_bases = await permission_service.get_user_allowed_knowledge_bases(
-        current_user["id"], workspace_id
+        current_user["id"], workspace_id, include_archived=include_archived
     )
+
+    if not knowledge_bases:
+        return []
+
+    kb_ids = [kb["id"] for kb in knowledge_bases]
+    stats_by_kb = await _aggregate_kb_stats(kb_ids)
 
     return [
         KnowledgeBaseResponse(
@@ -85,7 +204,9 @@ async def list_knowledge_bases(
             description=kb["description"],
             status=kb["status"],
             role=kb["role"],
-            created_at=kb["created_at"]
+            created_at=kb["created_at"],
+            updated_at=kb.get("updated_at"),
+            **stats_by_kb.get(kb["id"], _EMPTY_KB_STATS),
         )
         for kb in knowledge_bases
     ]
@@ -114,7 +235,7 @@ async def create_knowledge_base(
             """
             INSERT INTO knowledge_bases (id, workspace_id, name, description, status, created_by, created_at, updated_at)
             VALUES (%s, %s, %s, %s, 'active', %s, NOW(), NOW())
-            RETURNING id, workspace_id, name, description, status, created_at
+            RETURNING id, workspace_id, name, description, status, created_at, updated_at
             """,
             (kb_id, workspace_id, kb_data.name, kb_data.description, user_id)
         )
@@ -136,7 +257,8 @@ async def create_knowledge_base(
         description=row[3],
         status=row[4],
         role="owner",
-        created_at=row[5]
+        created_at=row[5],
+        updated_at=row[6],
     )
 
 
@@ -145,18 +267,22 @@ async def get_knowledge_base(
     knowledge_base_id: str,
     current_user: dict = Depends(get_current_user)
 ):
-    """Get a knowledge base by ID"""
-    # Check access
-    if not await permission_service.can_access_knowledge_base(current_user["id"], knowledge_base_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="No access to this knowledge base"
-        )
+    """Get a knowledge base by ID, including aggregation stats.
 
+    On direct refresh of /knowledge/:kbId the frontend has no list cache to
+    fall back on, so this endpoint must return the same stats the list does
+    — otherwise the detail page renders empty pill counts.
+
+    Resolution order matters: fetch the row FIRST so a missing KB returns 404
+    rather than 403. Returning 403 for a nonexistent id leaks the fact that
+    the id is well-formed and not in this user's accessible set, and on the
+    frontend the two cases (no access vs. no such KB) need to render
+    different copy.
+    """
     async with pool.connection() as conn:
         result = await conn.execute(
             """
-            SELECT kb.id, kb.workspace_id, kb.name, kb.description, kb.status, kb.created_at
+            SELECT kb.id, kb.workspace_id, kb.name, kb.description, kb.status, kb.created_at, kb.updated_at
             FROM knowledge_bases kb
             WHERE kb.id = %s
             """,
@@ -164,17 +290,25 @@ async def get_knowledge_base(
         )
         row = await result.fetchone()
 
-        # Get user role
-        role = await permission_service.get_user_knowledge_base_role(
-            current_user["id"], knowledge_base_id
-        )
-
     if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Knowledge base not found"
         )
 
+    # Get user role (only meaningful if the row exists; otherwise 404 above)
+    role = await permission_service.get_user_knowledge_base_role(
+        current_user["id"], knowledge_base_id
+    )
+    if role is None:
+        # Row exists but the user has no membership → 403. The frontend uses
+        # this to show a "no access" empty state distinct from "not found".
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No access to this knowledge base"
+        )
+
+    stats_by_kb = await _aggregate_kb_stats([knowledge_base_id])
     return KnowledgeBaseResponse(
         id=str(row[0]),
         workspace_id=str(row[1]),
@@ -182,7 +316,9 @@ async def get_knowledge_base(
         description=row[3],
         status=row[4],
         role=role,
-        created_at=row[5]
+        created_at=row[5],
+        updated_at=row[6],
+        **stats_by_kb.get(knowledge_base_id, _EMPTY_KB_STATS),
     )
 
 
@@ -227,7 +363,7 @@ async def update_knowledge_base(
             f"""
             UPDATE knowledge_bases SET {', '.join(updates)}
             WHERE id = %s
-            RETURNING id, workspace_id, name, description, status, created_at
+            RETURNING id, workspace_id, name, description, status, created_at, updated_at
             """,
             params
         )
@@ -251,7 +387,8 @@ async def update_knowledge_base(
         description=row[3],
         status=row[4],
         role=role,
-        created_at=row[5]
+        created_at=row[5],
+        updated_at=row[6],
     )
 
 

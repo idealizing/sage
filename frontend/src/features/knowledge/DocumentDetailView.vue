@@ -14,6 +14,7 @@ const docId = computed(() => route.params.docId as string)
 
 const detail = computed(() => store.currentDocumentDetail)
 const chunks = computed(() => store.currentDocumentChunks)
+const chunksTotal = computed(() => store.currentDocumentChunksTotal)
 
 const previewText = ref<string | null>(null)
 const previewLoading = ref(false)
@@ -38,14 +39,6 @@ onUnmounted(() => {
 
 function goBack() {
   router.push(`/knowledge/${kbId.value}`)
-}
-
-async function askWithChunk(chunkId: string) {
-  // 跳到 RAG Chat,带上 chunk hint (将来可以扩展成 chunk 过滤)
-  router.push({
-    path: `/knowledge/${kbId.value}/chat`,
-    query: { chunk: chunkId }
-  })
 }
 
 async function reindex() {
@@ -88,7 +81,8 @@ function fileIcon(name: string): string {
 
 function statusLabel(status: string): string {
   const m: Record<string, string> = {
-    uploading: '上传中', queued: '排队中', processing: '处理中',
+    uploading: '上传中', queued: '排队中',
+    parsing: '解析中', chunking: '分块中', embedding: '向量化中',
     ready: '就绪', failed: '失败'
   }
   return m[status] || status
@@ -124,7 +118,10 @@ function snippet(text: string, len = 240): string {
             <span class="status-pill" :class="`status-${detail.status}`">
               <span class="status-dot" />
               {{ statusLabel(detail.status) }}
-              <span v-if="detail.status === 'processing' && detail.job_progress" class="status-pct">
+              <span
+                v-if="(detail.status === 'parsing' || detail.status === 'chunking' || detail.status === 'embedding') && detail.job_progress"
+                class="status-pct"
+              >
                 {{ detail.job_progress }}%
               </span>
             </span>
@@ -143,15 +140,15 @@ function snippet(text: string, len = 240): string {
       <!-- Stats -->
       <div class="stats-row">
         <div class="stat-card">
-          <div class="stat-num">{{ chunks.length }}</div>
+          <div class="stat-num">{{ chunksTotal }}</div>
           <div class="stat-label">分块数</div>
         </div>
         <div class="stat-card">
           <div class="stat-num">{{ chunks.reduce((s, c) => s + (c.content?.length || 0), 0) }}</div>
-          <div class="stat-label">总字符</div>
+          <div class="stat-label">已加载字符</div>
         </div>
         <div class="stat-card">
-          <div class="stat-num">{{ chunks.filter(c => c.page_start).length }}</div>
+          <div class="stat-num">{{ chunks.filter(c => c.page_start != null).length }}</div>
           <div class="stat-label">带页码块</div>
         </div>
       </div>
@@ -160,23 +157,17 @@ function snippet(text: string, len = 240): string {
       <section class="chunks-section">
         <div class="section-header">
           <h3>分块列表</h3>
-          <span class="chunk-count">共 {{ chunks.length }} 个分块</span>
+          <span class="chunk-count">显示 {{ chunks.length }} / {{ chunksTotal }} 个分块</span>
         </div>
         <div v-if="chunks.length === 0" class="empty">
           <p>该文档暂无分块(可能尚未完成向量化,或文档为空)</p>
         </div>
         <ol v-else class="chunk-list">
-          <li v-for="(chunk, idx) in chunks" :key="chunk.chunk_id" class="chunk-item">
+          <li v-for="chunk in chunks" :key="chunk.id" class="chunk-item">
             <div class="chunk-header">
-              <span class="chunk-idx">#{{ idx + 1 }}</span>
+              <span class="chunk-idx">#{{ chunk.chunk_index + 1 }}</span>
+              <span v-if="chunk.token_count != null" class="chunk-tokens">{{ chunk.token_count }} tokens</span>
               <span v-if="chunk.page_start" class="chunk-page">第 {{ chunk.page_start }} 页</span>
-              <span class="chunk-score">score: <strong>{{ chunk.score.toFixed(3) }}</strong></span>
-              <button class="chunk-ask-btn" @click="askWithChunk(chunk.chunk_id)" title="用此分块提问">
-                💬 用此分块提问
-              </button>
-            </div>
-            <div v-if="chunk.section_path && chunk.section_path.length" class="chunk-section">
-              {{ chunk.section_path.join(' › ') }}
             </div>
             <div class="chunk-content">{{ snippet(chunk.content, 400) }}</div>
           </li>
@@ -228,7 +219,9 @@ function snippet(text: string, len = 240): string {
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .status-pill.status-uploading,
 .status-pill.status-queued { background: rgba(59, 130, 246, 0.15); color: #3b82f6; }
-.status-pill.status-processing { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
+.status-pill.status-parsing,
+.status-pill.status-chunking,
+.status-pill.status-embedding { background: rgba(245, 158, 11, 0.15); color: #f59e0b; }
 .status-pill.status-ready { background: rgba(34, 197, 94, 0.15); color: #22c55e; }
 .status-pill.status-failed { background: rgba(239, 68, 68, 0.15); color: #ef4444; }
 .status-pct { margin-left: 4px; font-variant-numeric: tabular-nums; font-weight: var(--font-semibold); }
@@ -303,23 +296,12 @@ function snippet(text: string, len = 240): string {
   font-family: var(--font-mono);
   color: var(--sage-accent-light); font-weight: var(--font-semibold);
 }
-.chunk-page { color: var(--sage-text-secondary); }
-.chunk-score strong { color: var(--sage-text-primary); font-variant-numeric: tabular-nums; }
-.chunk-ask-btn {
-  margin-left: auto;
-  padding: 2px 8px;
-  background: var(--sage-surface-hover);
-  color: var(--sage-accent-light);
-  border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs); cursor: pointer;
-  &:hover { background: var(--sage-accent); color: white; }
-}
-.chunk-section {
+.chunk-tokens {
   font-size: var(--text-xs);
-  color: var(--sage-text-muted);
-  margin-bottom: 4px;
+  color: var(--sage-text-tertiary);
+  font-variant-numeric: tabular-nums;
 }
+.chunk-page { color: var(--sage-text-secondary); }
 .chunk-content {
   font-size: var(--text-sm); color: var(--sage-text-primary);
   line-height: 1.6; white-space: pre-wrap;

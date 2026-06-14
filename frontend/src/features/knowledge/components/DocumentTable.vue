@@ -19,9 +19,12 @@ const allDocs = computed(() => store.documents)
 const statusLabelMap: Record<string, string> = {
   uploading: '上传中',
   queued: '排队中',
-  processing: '处理中',
+  parsing: '解析中',
+  chunking: '分块中',
+  embedding: '向量化中',
   ready: '就绪',
-  failed: '失败'
+  failed: '失败',
+  deleted: '已删除',
 }
 
 function fileIcon(type: string): string {
@@ -75,8 +78,8 @@ async function reindex(doc: Document) {
         v-for="key in (['all','pending','ready','failed'] as const)"
         :key="key"
         class="status-tab"
-        :class="{ active: store.statusFilter === key }"
-        @click="store.statusFilter = key"
+        :class="{ active: store.documentsStatusFilter === key }"
+        @click="store.documentsStatusFilter = key"
       >
         <span>{{ { all: '全部', pending: '处理中', ready: '就绪', failed: '失败' }[key] }}</span>
         <span class="status-badge">{{ store.statusCounts[key] }}</span>
@@ -113,12 +116,15 @@ async function reindex(doc: Document) {
             <span class="status-pill" :class="`status-${d.status}`">
               <span class="status-dot" />
               {{ statusLabelMap[d.status] || d.status }}
-              <span v-if="d.status === 'processing' && d.job_progress" class="status-pct">
+              <span
+                v-if="(d.status === 'parsing' || d.status === 'chunking' || d.status === 'embedding') && d.job_progress"
+                class="status-pct"
+              >
                 {{ d.job_progress }}%
               </span>
             </span>
-            <div v-if="d.status === 'failed' && (d as any).error_message" class="status-err">
-              {{ (d as any).error_message }}
+            <div v-if="d.status === 'failed' && d.error_message" class="status-err">
+              {{ d.error_message }}
             </div>
           </td>
           <td class="col-size">{{ humanSize(d.file_size) }}</td>
@@ -226,7 +232,9 @@ async function reindex(doc: Document) {
 .status-pill.status-queued {
   background: rgba(59, 130, 246, 0.15); color: #3b82f6;
 }
-.status-pill.status-processing {
+.status-pill.status-parsing,
+.status-pill.status-chunking,
+.status-pill.status-embedding {
   background: rgba(245, 158, 11, 0.15); color: #f59e0b;
 }
 .status-pill.status-ready {

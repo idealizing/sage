@@ -356,13 +356,16 @@ class TestListKnowledgeBases:
                           new=AsyncMock(return_value=[
                               {"id": "kb-1", "name": "A", "description": "alpha",
                                "status": "active", "role": "owner", "created_at": "2026-01-01"},
-                          ])):
+                          ])), \
+             patch.object(mod.knowledge_service, "_enrich_kbs_with_stats",
+                           new=AsyncMock()) as enrich:
             kbs = await mod.knowledge_service.list_knowledge_bases(
                 "ws-1", principal=Principal.user("u-1")
             )
             assert len(kbs) == 1
             assert kbs[0].id == "kb-1"
             assert kbs[0].role == "owner"
+            enrich.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_agent_no_accessible_returns_empty(self):
@@ -381,11 +384,13 @@ class TestListKnowledgeBases:
 
         with patch.object(perm_mod.PermissionService, "list_accessible_kb_ids",
                           new=AsyncMock(return_value=["kb-1", "kb-2"])), \
-             patch("sage.modules.knowledge.services.knowledge_service.pool") as mock_pool:
+             patch("sage.modules.knowledge.services.knowledge_service.pool") as mock_pool, \
+             patch.object(mod.knowledge_service, "_enrich_kbs_with_stats",
+                           new=AsyncMock()):
             mock_conn = _wire_pool(mock_pool)
             mock_conn.execute = AsyncMock(return_value=_fetchall_result([
-                ("kb-1", "Alpha", "alpha-desc", "active", "2026-01-01"),
-                ("kb-2", "Beta", None, "active", "2026-02-01"),
+                ("kb-1", "Alpha", "alpha-desc", "active", "2026-01-01", "2026-01-02"),
+                ("kb-2", "Beta", None, "active", "2026-02-01", "2026-02-02"),
             ]))
             kbs = await mod.knowledge_service.list_knowledge_bases(
                 "ws-1", principal=Principal.agent("a-1", "u-1")
