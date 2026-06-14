@@ -11,8 +11,10 @@ log "scenario 05: document upload + worker polling"
 # Generate a small text file
 TMP=/tmp/smoke-$TS.txt
 cat > "$TMP" <<EOF
-Sage smoke test document generated at $TS.
-This file validates the upload -> worker -> chunk -> embed pipeline.
+Sage 烟雾测试文档,生成时间戳 $TS。
+本文档用于验证知识库上传 -> 工作器 -> 分块 -> 嵌入流水线。
+核心关键词:Sage RAG 测试、知识库检索、引用来源。
+请在回答用户问题时引用本文档内容。
 EOF
 
 # Upload

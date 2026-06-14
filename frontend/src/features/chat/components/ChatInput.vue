@@ -1,49 +1,29 @@
 <script setup lang="ts">
-import { ref, watch, inject } from 'vue'
-import { useAuthStore } from '@/features/auth/store'
-import { useWorkspaceStore } from '@/features/workspace/store'
-import { fetchKnowledgeBases } from '@/features/knowledge/api'
+import { ref, inject } from 'vue'
 import { fetchUploadImage } from '@/shared/api/oss'
 
 const props = defineProps<{
   disabled?: boolean
+  /** 检索范围标签(从 URL ?kbIds 传入),用于占位文案和提示条 */
+  scopeLabel?: string | null
 }>()
 
 const emit = defineEmits<{
-  send: [content: string, images?: string[], ragKbId?: string]
+  send: [content: string, images?: string[]]
   abort: []
 }>()
 
-const authStore = useAuthStore()
-const workspaceStore = useWorkspaceStore()
 const toastRef = inject<any>('toast')
 
 const inputText = ref('')
 const isFocused = ref(false)
 const pendingImages = ref<Array<{ url: string; name: string }>>([])
-const ragEnabled = ref(false)
-const ragKbId = ref<string>('')
-const knowledgeBases = ref<Array<{ id: string; name: string }>>([])
-
-watch(ragEnabled, async (enabled) => {
-  if (enabled) {
-    if (!workspaceStore.currentWorkspace) {
-      try { await workspaceStore.fetchWorkspaces() } catch { /* RAG 初始化静默失败 */ }
-    }
-    const wsId = workspaceStore.currentWorkspace?.id
-    if (!wsId) { knowledgeBases.value = []; return }
-    try {
-      const list = await fetchKnowledgeBases(wsId)
-      knowledgeBases.value = (list || []).map(kb => ({ id: kb.id, name: kb.name }))
-    } catch { knowledgeBases.value = [] }
-  }
-})
 
 function handleSubmit() {
   const text = inputText.value.trim()
   if ((!text && pendingImages.value.length === 0) || props.disabled) return
   const images = pendingImages.value.map(img => img.url)
-  emit('send', text, images.length > 0 ? images : undefined, ragEnabled.value ? ragKbId.value : undefined)
+  emit('send', text, images.length > 0 ? images : undefined)
   inputText.value = ''
   pendingImages.value = []
 }
@@ -100,16 +80,10 @@ function removePendingImage(index: number) {
 
 <template>
   <div class="chat-input-wrapper">
-    <!-- RAG controls -->
-    <div v-if="authStore.isAuthenticated" class="rag-controls">
-      <label class="rag-toggle">
-        <input type="checkbox" v-model="ragEnabled" />
-        <span>RAG</span>
-      </label>
-      <select v-if="ragEnabled" v-model="ragKbId" class="rag-selector">
-        <option value="">选择知识库</option>
-        <option v-for="kb in knowledgeBases" :key="kb.id" :value="kb.id">{{ kb.name }}</option>
-      </select>
+    <!-- KB 范围提示(从 URL ?kbIds 传入;无 KB 范围时显示"全工作空间") -->
+    <div v-if="scopeLabel" class="rag-context-bar">
+      <span class="rag-context-icon">🧠</span>
+      <span class="rag-context-text">检索范围:{{ scopeLabel }}</span>
     </div>
 
     <!-- Pending images -->
@@ -124,7 +98,7 @@ function removePendingImage(index: number) {
       <textarea
         v-model="inputText"
         :disabled="disabled"
-        placeholder="输入消息..."
+        :placeholder="scopeLabel ? '基于此知识库提问…' : '输入消息...'"
         rows="1"
         @keydown="handleKeydown"
         @focus="isFocused = true"
@@ -149,26 +123,26 @@ function removePendingImage(index: number) {
         </button>
       </div>
     </div>
-    <div class="chat-input-hint">Enter 发送, Shift+Enter 换行 | 可粘贴图片</div>
+    <div class="chat-input-hint">
+      {{ scopeLabel ? '回答将基于检索到的知识库内容' : 'Enter 发送, Shift+Enter 换行' }} | 可粘贴图片
+    </div>
   </div>
 </template>
 
 <style lang="scss" scoped>
 .chat-input-wrapper { padding: var(--space-md) 0; width: 100%; }
 
-.rag-controls {
-  display: flex; align-items: center; gap: var(--space-sm);
+.rag-context-bar {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 10px;
+  background: rgba(var(--sage-accent-rgb), 0.12);
+  color: var(--sage-accent-light);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
   margin-bottom: var(--space-sm);
 }
-.rag-toggle {
-  display: flex; align-items: center; gap: 4px;
-  font-size: var(--text-sm); cursor: pointer; color: var(--sage-text-secondary);
-}
-.rag-selector {
-  padding: 4px 8px; background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active); border-radius: var(--radius-sm);
-  color: var(--sage-text-primary); font-size: var(--text-xs);
-}
+.rag-context-icon { font-size: 14px; }
+.rag-context-text { font-weight: var(--font-medium); }
 
 .pending-images {
   display: flex; gap: var(--space-sm); margin-bottom: var(--space-sm); flex-wrap: wrap;

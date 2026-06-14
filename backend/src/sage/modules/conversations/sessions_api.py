@@ -1,172 +1,74 @@
-from fastapi import APIRouter, HTTPException, Depends
-from sage.core.database import pool
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+"""Session CRUD — now reads/writes chat_messages only.
+
+The legacy LangGraph checkpointer path is removed. All session history is
+sourced from the unified chat_messages table.
+
+API surface (workspaces scoped, user-scoped):
+- GET    /sessions?workspace_id=X                       list sessions
+- GET    /sessions/{session_id}/messages?workspace_id=X  list messages
+- DELETE /sessions/{session_id}?workspace_id=X            delete session
+"""
+import uuid as _uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
 from sage.modules.auth import get_current_user
-import json
+from sage.modules.conversations.message_store import message_store
 
 router = APIRouter()
 
 
-def _namespaced(user_id: str, session_id: str) -> str:
-    """给 thread_id 加 user_id 前缀实现隔离"""
-    return f"{user_id}:{session_id}"
-
-
-def _strip_prefix(user_id: str, thread_id: str) -> str:
-    """去掉 user_id: 前缀，返回原始 session_id"""
-    prefix = f"{user_id}:"
-    if thread_id.startswith(prefix):
-        return thread_id[len(prefix):]
-    return thread_id
+def _validate_session_id(raw: str) -> str:
+    """session_id must be a UUID (post-v2 model)."""
+    try:
+        return str(_uuid.UUID(raw))
+    except (ValueError, TypeError):
+        raise HTTPException(400, "session_id must be a UUID")
 
 
 @router.get("/sessions")
-async def list_sessions(current_user: dict = Depends(get_current_user)):
-    """获取当前用户的会话列表（按 user_id 隔离）"""
-    user_id = current_user["id"]
-    prefix = f"{user_id}:%"
-
-    async with pool.connection() as conn:
-        result = await conn.execute("""
-            SELECT
-                thread_id,
-                COUNT(*) as checkpoint_count,
-                MAX((checkpoint->>'ts')::text) as latest_time
-            FROM checkpoints
-            WHERE thread_id LIKE %s
-            GROUP BY thread_id
-            ORDER BY latest_time DESC
-        """, (prefix,))
-
-        rows = await result.fetchall()
-
-        checkpointer = AsyncPostgresSaver(pool)
-
-        sessions = []
-        for row in rows:
-            thread_id = row[0]
-            checkpoint_count = row[1]
-            latest_time = row[2]
-
-            config = {"configurable": {"thread_id": thread_id}}
-            try:
-                state = await checkpointer.aget_tuple(config)
-                if state and state.checkpoint:
-                    channel_values = state.checkpoint.get('channel_values', {})
-                    messages = channel_values.get('messages', [])
-
-                    title = f'会话 {thread_id[:8]}'
-                    for msg in messages:
-                        if hasattr(msg, 'type') and msg.type == 'human':
-                            content = getattr(msg, 'content', '')
-                            if isinstance(content, str):
-                                title = content[:25] + ('...' if len(content) > 25 else '')
-                            elif isinstance(content, list):
-                                text_parts = []
-                                for part in content:
-                                    if isinstance(part, str):
-                                        text_parts.append(part)
-                                    elif hasattr(part, 'text'):
-                                        text_parts.append(part.text)
-                                full_text = '\n'.join(text_parts)
-                                title = full_text[:25] + ('...' if len(full_text) > 25 else '')
-                            break
-
-                    sessions.append({
-                        'id': _strip_prefix(user_id, thread_id),
-                        'title': title,
-                        'message_count': len(messages),
-                        'latest_time': latest_time
-                    })
-            except Exception as e:
-                print(f"Error loading session {thread_id}: {e}")
-                sessions.append({
-                    'id': _strip_prefix(user_id, thread_id),
-                    'title': f'会话 {thread_id[:8]}',
-                    'message_count': checkpoint_count,
-                    'latest_time': latest_time
-                })
-
-        return {"sessions": sessions}
+async def list_sessions(
+    workspace_id: str = Query(..., description="工作空间 UUID"),
+    current_user: dict = Depends(get_current_user),
+):
+    """List current user's sessions in the given workspace, newest first."""
+    sessions = await message_store.list_sessions(
+        user_id=current_user["id"], workspace_id=workspace_id
+    )
+    return {"sessions": sessions}
 
 
-@router.delete("/sessions/{thread_id}")
-async def delete_session(thread_id: str, current_user: dict = Depends(get_current_user)):
-    """删除指定会话（仅限当前用户）"""
-    user_id = current_user["id"]
-    namespaced_id = _namespaced(user_id, thread_id)
-
-    async with pool.connection() as conn:
-        result = await conn.execute(
-            "SELECT COUNT(*) FROM checkpoints WHERE thread_id = %s",
-            (namespaced_id,)
-        )
-        row = await result.fetchone()
-        if row[0] == 0:
-            raise HTTPException(status_code=404, detail="会话不存在")
-
-        await conn.execute(
-            "DELETE FROM checkpoint_blobs WHERE thread_id = %s",
-            (namespaced_id,)
-        )
-        await conn.execute(
-            "DELETE FROM checkpoint_writes WHERE thread_id = %s",
-            (namespaced_id,)
-        )
-        await conn.execute(
-            "DELETE FROM checkpoints WHERE thread_id = %s",
-            (namespaced_id,)
-        )
-
-    return {"detail": "会话已删除"}
+@router.get("/sessions/{session_id}/messages")
+async def get_session_messages(
+    session_id: str,
+    workspace_id: str = Query(..., description="工作空间 UUID"),
+    limit: int = Query(100, ge=1, le=500),
+    current_user: dict = Depends(get_current_user),
+):
+    """Get recent messages for a session."""
+    sid = _validate_session_id(session_id)
+    messages = await message_store.load_recent(
+        user_id=current_user["id"],
+        workspace_id=workspace_id,
+        session_id=sid,
+        limit=limit,
+    )
+    return {"session_id": sid, "messages": messages}
 
 
-@router.get("/sessions/{thread_id}/messages")
-async def get_session_messages(thread_id: str, current_user: dict = Depends(get_current_user)):
-    """获取指定会话的消息历史（仅限当前用户）"""
-    user_id = current_user["id"]
-    namespaced_id = _namespaced(user_id, thread_id)
-
-    checkpointer = AsyncPostgresSaver(pool)
-    config = {"configurable": {"thread_id": namespaced_id}}
-
-    try:
-        state = await checkpointer.aget_tuple(config)
-        if not state or not state.checkpoint:
-            return {"messages": []}
-
-        channel_values = state.checkpoint.get('channel_values', {})
-        messages = channel_values.get('messages', [])
-
-        formatted_messages = []
-        for i, msg in enumerate(messages):
-            msg_type = getattr(msg, 'type', 'unknown')
-            content = getattr(msg, 'content', '')
-
-            if msg_type == 'human':
-                role = 'user'
-            elif msg_type == 'ai':
-                role = 'assistant'
-            else:
-                role = msg_type
-
-            if isinstance(content, list):
-                text_parts = []
-                for part in content:
-                    if isinstance(part, str):
-                        text_parts.append(part)
-                    elif hasattr(part, 'text'):
-                        text_parts.append(part.text)
-                content = '\n'.join(text_parts)
-
-            formatted_messages.append({
-                'id': str(i),
-                'role': role,
-                'content': content,
-                'time': None
-            })
-
-        return {"messages": formatted_messages}
-    except Exception as e:
-        print(f"Error loading messages for {thread_id}: {e}")
-        return {"messages": []}
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str,
+    workspace_id: str = Query(..., description="工作空间 UUID"),
+    current_user: dict = Depends(get_current_user),
+):
+    """Delete all messages of a session."""
+    sid = _validate_session_id(session_id)
+    n = await message_store.delete_session(
+        user_id=current_user["id"],
+        workspace_id=workspace_id,
+        session_id=sid,
+    )
+    if n == 0:
+        raise HTTPException(404, "会话不存在")
+    return {"deleted": n}

@@ -229,7 +229,7 @@ class RagChunk(Base):
     page_end = Column(Integer, nullable=True)
     section_path = Column(JSONB, nullable=True)
     extra_metadata = Column(JSONB, nullable=True)
-    embedding = Column("embedding", JSONB, nullable=True)  # 存储为 JSON 数组，数据库使用 pgvector
+    embedding = Column("embedding", Text, nullable=True)  # pgvector halfvec(1024); SQL layer casts from '[v1,v2,...]' literal at query time
     search_text = Column(Text, nullable=True)  # 中文分词后的文本
     search_vector = Column(TSVECTOR, nullable=True)  # PostgreSQL 全文检索向量
     token_count = Column(Integer, nullable=True)
@@ -332,36 +332,32 @@ class AuditEvent(Base):
 
 
 class ChatMessage(Base):
-    """Knowledge-grounded chat message."""
+    """Knowledge-grounded chat message.
+
+    Production schema (post-stage9):
+      id, session_id (UUID), workspace_id (NOT NULL), user_id (NOT NULL),
+      role (user/assistant/system/tool), content, citations (uuid[]),
+      tool_calls (JSONB), created_at
+    """
     __tablename__ = "chat_messages"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    session_id = Column(Text, nullable=False)
+    session_id = Column(UUID(as_uuid=True), nullable=False)
+    workspace_id = Column(UUID(as_uuid=True), nullable=False)
+    user_id = Column(UUID(as_uuid=True), nullable=False)
     role = Column(Text, nullable=False)
     content = Column(Text, nullable=False)
-    created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
-
-    __table_args__ = (Index("idx_chat_messages_session", "session_id"),)
-
-
-class Citation(Base):
-    """Citation attached to a knowledge-grounded chat message."""
-    __tablename__ = "citations"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    message_id = Column(UUID(as_uuid=True), ForeignKey("chat_messages.id", ondelete="CASCADE"), nullable=False)
-    chunk_id = Column(UUID(as_uuid=True), ForeignKey("rag_chunks_new.id"), nullable=False)
-    document_id = Column(UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False)
-    knowledge_base_id = Column(UUID(as_uuid=True), ForeignKey("knowledge_bases.id"), nullable=False)
-    content = Column(Text, nullable=False)
-    page_start = Column(Integer, default=1)
-    page_end = Column(Integer, default=1)
-    score = Column(Float, default=0.0)
-    search_type = Column(Text, default="vector")
+    citations = Column(ARRAY(UUID(as_uuid=True)), nullable=True, default=list)
+    tool_calls = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
 
     __table_args__ = (
-        Index("idx_citations_message", "message_id"),
-        Index("idx_citations_chunk", "chunk_id"),
-        Index("idx_citations_document", "document_id"),
+        Index("idx_chat_messages_session", "session_id"),
+        Index("idx_chat_messages_workspace_time", "workspace_id", "created_at"),
+        Index("idx_chat_messages_user_time", "user_id", "created_at"),
     )
+
+
+# Legacy citations table (no message_id FK; pure analytics).
+# Kept for backward compatibility. New code writes inline to chat_messages.citations
+# via message_store; this table is no longer written from app code.

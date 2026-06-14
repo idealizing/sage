@@ -81,6 +81,11 @@ class Settings:
         self.jieba_parallel = int(os.getenv("JIEBA_PARALLEL", "4"))
         self.jieba_dict_path = os.getenv("JIEBA_DICT_PATH")
         self.mcp_admin_password = os.getenv("MCP_ADMIN_PASSWORD")
+        # Public URL the Sage MCP Server is reachable at, exposed to
+        # external agents via ``GET /api/v1/sage-mcp/config``. When empty
+        # (e.g. local dev), the endpoint returns ``mcp_url_configured=false``
+        # and a fallback derived from the request Host header.
+        self.mcp_public_url = os.getenv("MCP_PUBLIC_URL", "").rstrip("/")
 
 
 settings = Settings()

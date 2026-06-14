@@ -3,6 +3,7 @@ import { onMounted, watch, inject } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useChatStore } from '@/features/chat/store'
 import { useAuthStore } from '@/features/auth/store'
+import { useWorkspaceStore } from '@/features/workspace/store'
 
 defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -11,16 +12,20 @@ const router = useRouter()
 const route = useRoute()
 const chatStore = useChatStore()
 const authStore = useAuthStore()
+const workspace = useWorkspaceStore()
 const modalRef = inject<any>('modal')
 const toastRef = inject<any>('toast')
 
 const navItems = [
-  { path: '/mcp', label: '工具列表' },
+  { path: '/agents', label: 'Agent 管理' },
   { path: '/knowledge', label: '知识库' },
   { path: '/memory', label: '记忆' },
 ]
 
 function isActiveNav(path: string) {
+  // For top-level paths that have nested children, also highlight
+  // the parent on /parent/... routes.
+  if (path === '/agents' && route.path.startsWith('/agents')) return true
   return route.path === path
 }
 
@@ -30,13 +35,17 @@ function navigateTo(path: string) {
 }
 
 onMounted(() => {
-  if (authStore.isAuthenticated) chatStore.fetchSessions()
+  if (authStore.isAuthenticated && workspace.currentWorkspace) {
+    chatStore.fetchSessions(workspace.currentWorkspace.id)
+  }
 })
 
 // 页面加载时 fetchUser 是异步的，mounted 时 user 可能还没加载完
 // 等 isAuthenticated 变为 true 时再拉一次会话列表
 watch(() => authStore.isAuthenticated, (val) => {
-  if (val) chatStore.fetchSessions()
+  if (val && workspace.currentWorkspace) {
+    chatStore.fetchSessions(workspace.currentWorkspace.id)
+  }
 })
 
 async function handleNewSession() {
@@ -46,16 +55,18 @@ async function handleNewSession() {
 }
 
 async function handleSelectSession(id: string) {
-  await chatStore.selectSession(id)
+  if (!workspace.currentWorkspace) return
+  await chatStore.selectSession(id, workspace.currentWorkspace.id)
   if (route.path !== '/') router.push('/')
   emit('close')
 }
 
 async function handleDeleteSession(id: string, event: Event) {
   event.stopPropagation()
+  if (!workspace.currentWorkspace) return
   const confirmed = await modalRef?.value?.confirm('确定要删除这个会话吗？', '删除会话')
   if (confirmed) {
-    await chatStore.deleteSession(id)
+    await chatStore.deleteSession(id, workspace.currentWorkspace.id)
     toastRef?.value?.success('已删除')
   }
 }

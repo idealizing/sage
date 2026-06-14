@@ -13,14 +13,56 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/features/knowledge/KnowledgeBaseView.vue')
   },
   {
-    path: '/mcp',
-    name: 'mcp',
-    component: () => import('@/features/mcp/McpView.vue')
+    path: '/knowledge/:kbId',
+    name: 'knowledge-detail',
+    component: () => import('@/features/knowledge/KnowledgeDetailView.vue')
+  },
+  {
+    path: '/knowledge/:kbId/chat',
+    name: 'knowledge-chat',
+    // RAG Chat 在 KB 上下文里:复用 ChatView,通过 URL ?kbId 注入
+    component: () => import('@/features/chat/ChatView.vue')
+  },
+  {
+    path: '/knowledge/:kbId/search',
+    name: 'knowledge-search',
+    component: () => import('@/features/knowledge/KBSearchView.vue')
+  },
+  {
+    path: '/knowledge/:kbId/documents/:docId',
+    name: 'document-detail',
+    component: () => import('@/features/knowledge/DocumentDetailView.vue')
   },
   {
     path: '/memory',
     name: 'memory',
     component: () => import('@/features/memory/MemoryView.vue')
+  },
+  {
+    // Agent 管理: 接入 Sage (默认 tab) / 外部工具 (tab=tools)
+    // P1 #6: requiresWorkspaceAdmin meta 让 setupAuthGuard 强制 admin 角色
+    path: '/agents',
+    name: 'agents',
+    component: () => import('@/features/agents/AgentsView.vue'),
+    meta: { requiresWorkspaceAdmin: true },
+  },
+  // 必须放在 /agents/:agentId 之前,否则会被当作 agentId='new'
+  {
+    path: '/agents/new',
+    name: 'agent-create',
+    component: () => import('@/features/agents/AgentCreateView.vue'),
+    meta: { requiresWorkspaceAdmin: true },
+  },
+  {
+    path: '/agents/:agentId',
+    name: 'agent-detail',
+    component: () => import('@/features/agents/AgentDetailView.vue'),
+    meta: { requiresWorkspaceAdmin: true },
+  },
+  // P1 #7: 旧 /mcp 路由重定向到新页,避免用户迷路
+  {
+    path: '/mcp',
+    redirect: '/agents?tab=tools',
   },
   {
     path: '/login',

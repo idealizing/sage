@@ -1,8 +1,21 @@
 import type { Router } from 'vue-router'
 import { useAuthStore } from '@/features/auth/store'
+import { useWorkspaceStore } from '@/features/workspace/store'
 
+/**
+ * Route guard — does two things:
+ *
+ * 1. **Auth**: redirect to /login if the user is not authenticated.
+ * 2. **Workspace admin (P1 #6)**: for routes marked
+ *    ``meta.requiresWorkspaceAdmin: true``, verify the current user has
+ *    owner / admin role in the current workspace. Otherwise show an
+ *    inline "权限不足" page rather than letting the page render
+ *    and 403 inside.
+ *
+ * The admin check is async; we gate on it in the same beforeEach hook.
+ */
 export function setupAuthGuard(router: Router) {
-  router.beforeEach((to, _from, next) => {
+  router.beforeEach(async (to, _from, next) => {
     const auth = useAuthStore()
 
     if (to.name === 'login') {
@@ -15,6 +28,27 @@ export function setupAuthGuard(router: Router) {
 
     if (!auth.isAuthenticated) {
       return next({ name: 'login', query: { redirect: to.fullPath } })
+    }
+
+    if (to.meta?.requiresWorkspaceAdmin) {
+      // /agents?denied=1 is the friendly "需要 admin 权限" page itself —
+      // skip the admin check so we don't loop back into this redirect.
+      if (to.query?.denied === '1') {
+        return next()
+      }
+      // Workspace store may not be loaded yet — bootstrap it.
+      const workspace = useWorkspaceStore()
+      if (workspace.workspaces.length === 0) {
+        await workspace.fetchWorkspaces().catch(() => undefined)
+      }
+      const ws = workspace.currentWorkspace
+      if (!ws) {
+        // No workspace at all → let the UI render an empty placeholder.
+        return next()
+      }
+      if (ws.role !== 'owner' && ws.role !== 'admin') {
+        return next({ name: 'agents', query: { denied: '1' } })
+      }
     }
 
     next()

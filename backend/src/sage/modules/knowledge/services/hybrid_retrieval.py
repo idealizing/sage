@@ -71,23 +71,32 @@ class HybridRetrievalService:
             top_k = self.top_k
 
         # Execute searches in parallel
-        results = {}
+        import asyncio
+        tasks = []
+        run_vector = "vector" in search_types
+        run_fulltext = "fulltext" in search_types
 
-        if "vector" in search_types:
-            vector_results = await self._vector_search(
-                query, knowledge_base_ids, filters, self.max_candidates
+        if run_vector:
+            tasks.append(
+                self._vector_search(query, knowledge_base_ids, filters, self.max_candidates)
             )
-            results["vector"] = vector_results
-        else:
-            results["vector"] = []
+        if run_fulltext:
+            tasks.append(
+                self._fulltext_search(query, knowledge_base_ids, filters, self.max_candidates)
+            )
 
-        if "fulltext" in search_types:
-            fulltext_results = await self._fulltext_search(
-                query, knowledge_base_ids, filters, self.max_candidates
-            )
-            results["fulltext"] = fulltext_results
+        if tasks:
+            gathered = await asyncio.gather(*tasks, return_exceptions=True)
         else:
-            results["fulltext"] = []
+            gathered = []
+
+        results = {"vector": [], "fulltext": []}
+        idx = 0
+        if run_vector:
+            results["vector"] = gathered[idx] if not isinstance(gathered[idx], Exception) else []
+            idx += 1
+        if run_fulltext:
+            results["fulltext"] = gathered[idx] if not isinstance(gathered[idx], Exception) else []
 
         # Apply RRF to combine results
         combined = self._reciprocal_rank_fusion(
@@ -118,55 +127,47 @@ class HybridRetrievalService:
         filters: Optional[Dict[str, Any]],
         limit: int
     ) -> List[SearchChunk]:
-        """Vector similarity search"""
+        """Vector similarity search via pgvector halfvec cosine distance"""
         # Embed query
         query_embedding = await embedding_service.embed_query(query)
-        embedding_json = json.dumps(query_embedding)
+        query_vec_literal = embedding_service.vector_to_db_format(query_embedding)
 
-        # Build filter conditions
-        kb_filter = "AND knowledge_base_id = ANY(%s)"
         extra_filters = ""
-        params = [kb_filter, knowledge_base_ids]
+        params: List[Any] = []
 
-        if filters:
-            if filters.get("document_id"):
-                extra_filters += " AND document_id = %s"
-                params.append(filters["document_id"])
+        if filters and filters.get("document_id"):
+            extra_filters += " AND document_id = %s"
+            params.append(filters["document_id"])
 
         async with pool.connection() as conn:
-            # For JSONB stored vectors, calculate cosine similarity manually
-            # This is an approximation but works with JSONB storage
+            # pgvector cosine distance <=> returns 0 for identical vectors and
+            # 2 for opposite. We report similarity = 1 - distance so the
+            # existing RRF / hybrid scoring still sees a [0, 1] range.
             result = await conn.execute(
                 f"""
                 SELECT id, document_id, knowledge_base_id, content, context_content,
                        page_start, page_end, section_path,
-                       (
-                         -- Cosine similarity: dot product / (norm_a * norm_b)
-                         (SELECT SUM(a * b) FROM
-                           UNNEST(embedding::float[]) a,
-                           UNNEST(%s::float[]) b
-                         ) /
-                         NULLIF(
-                           (SELECT SQRT(SUM(a * a)) FROM UNNEST(embedding::float[]) a) *
-                           (SELECT SQRT(SUM(a * a)) FROM UNNEST(%s::float[]) a),
-                           0
-                         )
-                       ) as similarity
+                       1 - (embedding <=> %s::halfvec) AS similarity
                 FROM rag_chunks_new
                 WHERE embedding IS NOT NULL
                   AND knowledge_base_id = ANY(%s)
                   {extra_filters}
-                ORDER BY similarity DESC
+                ORDER BY embedding <=> %s::halfvec
                 LIMIT {limit}
                 """,
-                [embedding_json, embedding_json, knowledge_base_ids] + (
-                    [filters["document_id"]] if filters and filters.get("document_id") else []
-                )
+                [query_vec_literal, knowledge_base_ids] + params + [query_vec_literal]
             )
             rows = await result.fetchall()
 
         chunks = []
         for row in rows:
+            # asyncpg 3+ auto-decodes JSONB to Python objects; section_path is already a list
+            sp = row[7]
+            if isinstance(sp, str):
+                try:
+                    sp = json.loads(sp)
+                except (json.JSONDecodeError, TypeError):
+                    sp = []
             chunks.append(SearchChunk(
                 chunk_id=str(row[0]),
                 document_id=str(row[1]),
@@ -175,7 +176,7 @@ class HybridRetrievalService:
                 context_content=row[4] or "",
                 page_start=row[5] or 1,
                 page_end=row[6] or 1,
-                section_path=json.loads(row[7]) if row[7] else [],
+                section_path=sp if isinstance(sp, list) else [],
                 score=float(row[8]),
                 search_type="vector"
             ))
@@ -225,6 +226,12 @@ class HybridRetrievalService:
 
         chunks = []
         for row in rows:
+            sp = row[7]
+            if isinstance(sp, str):
+                try:
+                    sp = json.loads(sp)
+                except (json.JSONDecodeError, TypeError):
+                    sp = []
             chunks.append(SearchChunk(
                 chunk_id=str(row[0]),
                 document_id=str(row[1]),
@@ -233,7 +240,7 @@ class HybridRetrievalService:
                 context_content=row[4] or "",
                 page_start=row[5] or 1,
                 page_end=row[6] or 1,
-                section_path=json.loads(row[7]) if row[7] else [],
+                section_path=sp if isinstance(sp, list) else [],
                 score=float(row[8]),
                 search_type="fulltext"
             ))

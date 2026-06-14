@@ -6,6 +6,7 @@ import jwt
 
 from sage.modules.auth.jwt import jwt_config, verify_access_token
 from sage.core.database import pool
+from sage.modules.knowledge.services.principal import Principal
 
 
 security = HTTPBearer(auto_error=False)
@@ -64,6 +65,21 @@ async def get_current_user(
         "display_name": row[2],
         "status": row[3]
     }
+
+
+async def get_current_principal(
+    user: dict = Depends(get_current_user),
+    source: str = "web",
+) -> Principal:
+    """Build a :class:`Principal` for a JWT-authenticated human user.
+
+    Default ``source='web'`` is right for REST/frontend callers. The chat
+    endpoint overrides to ``'chat'`` by building a Principal directly from
+    its own user_id (the dependency can't know the caller's intent).
+
+    Use this in any endpoint that consumes a capability service.
+    """
+    return Principal.user(user["id"], source=source)
 
 
 class OptionalAuth:

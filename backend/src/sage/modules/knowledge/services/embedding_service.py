@@ -82,16 +82,17 @@ class EmbeddingService:
                 return [[0.0] * self.dimensions for _ in texts]
 
     def vector_to_db_format(self, vector: List[float]) -> str:
-        """Convert vector to database storage format (JSON string for pgvector)"""
-        return json.dumps(vector)
+        """Convert vector to halfvec literal for pgvector: '[v1,v2,...]'"""
+        return "[" + ",".join(f"{v:.7f}" for v in vector) + "]"
 
     def vector_from_db_format(self, vector_str: str) -> List[float]:
-        """Convert vector from database format"""
+        """Convert halfvec literal string back to List[float]"""
         if not vector_str:
             return [0.0] * self.dimensions
         try:
-            return json.loads(vector_str)
-        except:
+            inner = vector_str.strip().lstrip("[").rstrip("]")
+            return [float(x) for x in inner.split(",") if x.strip()]
+        except (ValueError, AttributeError):
             return [0.0] * self.dimensions
 
 

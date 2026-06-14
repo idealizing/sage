@@ -104,7 +104,7 @@ function formatTime(t?: string) {
       <!-- Citations -->
       <div v-if="message.citations?.length" class="message-citations">
         <div class="citations-header">
-          <span class="citations-title">参考资料</span>
+          <span class="citations-title">检索来源</span>
           <span class="citations-count">{{ message.citations.length }} 条</span>
         </div>
         <div class="citations-list">
@@ -112,7 +112,8 @@ function formatTime(t?: string) {
             <div class="citation-header">
               <span class="citation-number">{{ idx + 1 }}</span>
               <span class="citation-source">{{ c.source || '未知文件' }}</span>
-              <span v-if="c.score" class="citation-score">{{ (c.score * 100).toFixed(1) }}%</span>
+              <span v-if="c.page_start" class="citation-page">第 {{ c.page_start }}{{ c.page_end && c.page_end !== c.page_start ? `–${c.page_end}` : '' }} 页</span>
+              <span v-if="c.score != null" class="citation-score">{{ (c.score * 100).toFixed(1) }}%</span>
             </div>
             <div
               class="citation-content"
@@ -264,6 +265,7 @@ function formatTime(t?: string) {
   font-size: 11px; font-weight: var(--font-semibold);
 }
 .citation-source { font-size: var(--text-sm); font-weight: var(--font-medium); }
+.citation-page { font-size: var(--text-xs); color: var(--sage-text-tertiary); }
 .citation-score { font-size: var(--text-xs); color: var(--sage-accent-light); margin-left: auto; }
 .citation-content { font-size: var(--text-xs); color: var(--sage-text-secondary); line-height: 1.5; }
 .citation-expand {

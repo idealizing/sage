@@ -86,10 +86,10 @@ class ChunkService:
             for child in child_chunks:
                 chunks.append(Chunk(
                     content=child["content"],
-                    context_content=parent["content"],  # Parent context
+                    context_content=parent["content"],  # Parent context (virtual, not stored as row)
                     search_text=chinese_tokenizer.segment_for_indexing(child["content"]),
                     chunk_index=child["chunk_index"],
-                    parent_chunk_id=parent["id"],
+                    parent_chunk_id=None,  # parents are virtual — only context_content carries the linkage
                     page_start=child["page_start"],
                     page_end=child["page_end"],
                     section_path=child["section_path"],

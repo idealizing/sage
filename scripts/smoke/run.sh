@@ -32,9 +32,10 @@ if [[ "$TIER" == "acceptance" || "$TIER" == "destructive" || "$TIER" == "all" ]]
   run 04_workspaces_kb
   run 05_document_upload
   run 06_search
-  run 07_chat_rag
+  run 07_chat_unified_rag
   run 08_chat_plain
   run 11_memory
+  run 12_sage_mcp
 fi
 
 # Tier 3 — destructive opt-in (COS, MCP, real LLM, side effects)

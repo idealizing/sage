@@ -15,7 +15,16 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const token = ref<string | null>(getToken())
   const isLoading = ref(false)
+  // authReady flips true once checkAuth() has finished its first probe
+  // (success OR failure — 401 included). Guards and the renderer wait on
+  // this so they never see a stale `token || user` state that lets an
+  // expired token masquerade as logged in.
+  const authReady = ref(false)
 
+  // Strict: a session is authenticated only when BOTH a token AND a
+  // user object are present. Routing decisions on `token || user` are
+  // unsafe because an expired token is still in localStorage and
+  // ``user`` is null until fetchMe() resolves.
   const isAuthenticated = computed(() => !!token.value && !!user.value)
   const isAdmin = computed(() => false)
 
@@ -65,8 +74,14 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function checkAuth() {
-    if (token.value) await fetchUser()
+    try {
+      if (token.value) await fetchUser()
+    } finally {
+      // Mark the probe as done in finally so a 401 doesn't leave the
+      // app hanging on a "not yet checked" state forever.
+      authReady.value = true
+    }
   }
 
-  return { user, token, isLoading, isAuthenticated, isAdmin, login, register, logout, fetchUser, checkAuth }
+  return { user, token, isLoading, isAuthenticated, isAdmin, authReady, login, register, logout, fetchUser, checkAuth }
 })

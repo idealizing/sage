@@ -12,7 +12,7 @@ from langchain_tavily import TavilySearch
 from pydantic import BaseModel, Field
 
 # Memory 工具
-from sage.modules.memory import MEMORY_TOOLS, get_store, set_memory_user
+from sage.modules.memory import get_store
 
 from sage.core.settings import settings
 
@@ -176,46 +176,59 @@ def list_mcp_tools():
 
 LOCAL_TOOLS = [web_search, image_understanding, list_mcp_tools]
 
-# 记忆工具（全局记忆，跨会话保留）
-# MEMORY_TOOLS 已从 app.agents.memory 导入
+# 记忆工具（全局记忆，跨会话保留）— per-request 创建,见 create_memory_tools
+from sage.modules.memory.tools import create_memory_tools
 
 
 # ==================== Agent 初始化 ====================
 
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from sage.core.database import pool
+# Checkpoint support removed from default init. Per-request memory isolation is
+# now done via create_memory_tools(user_id) closure instead of a global
+# ContextVar. The legacy AsyncPostgresSaver import is kept commented in case
+# future debugging needs a snapshot of state.
 
 
 def init_compiled_agent(
     mcp_tools: List[BaseTool] = None,
-    use_checkpointer: bool = True,
+    use_checkpointer: bool = False,
     mcp_names: List[str] = None,
-    user_id: str = "default"
+    user_id: str = "default",
+    rag_tool: Optional[BaseTool] = None,
 ):
     """
-    初始化 Agent
+    Initialize a per-request Agent.
 
     Args:
-        mcp_tools: MCP 工具列表（披露式加载时可为空）
-        mcp_names: MCP 服务名称列表（用于披露式加载）
-        user_id: 当前用户 ID（用于记忆隔离）
-        use_checkpointer: 是否使用 checkpointer
-        mcp_names: MCP 名称列表（用于系统提示）
+        mcp_tools: optional list of MCP tools (lazy load also OK).
+        mcp_names: list of MCP server names (hint in system prompt).
+        user_id: per-request user id (passed to memory_tool closure).
+        use_checkpointer: DEPRECATED — default False. Product sessions live
+            in ``chat_messages``; the legacy Postgres checkpointer is no
+            longer used. Keep parameter for backward-compat.
+        rag_tool: optional ``search_knowledge_base`` tool with server-side
+            permission closure. When omitted, the Agent has no KB access.
     """
     if mcp_tools is None:
         mcp_tools = []
 
-    # 合并普通聊天工具；知识库检索由独立 RAG 对话接口负责
-    # 设置记忆用户隔离
-    set_memory_user(user_id)
+    # 记忆工具通过 per-request closure 注入 user_id,避免全局 ContextVar 串号
+    memory_tools = create_memory_tools(user_id)
 
-    all_tools = LOCAL_TOOLS + MEMORY_TOOLS + mcp_tools
+    # 工具列表顺序: rag_tool 在最前(优先被 Agent 注意),然后是记忆、本地、MCP
+    all_tools: List[BaseTool] = []
+    if rag_tool is not None:
+        all_tools.append(rag_tool)
+    all_tools.extend(memory_tools)
+    all_tools.extend(LOCAL_TOOLS)
+    all_tools.extend(mcp_tools)
+
     tool_names = [t.name for t in all_tools]
     print(f"🛠️ Agent 装载了 {len(all_tools)} 个工具: {tool_names}")
 
-    checkpointer = AsyncPostgresSaver(pool) if use_checkpointer else None
-    if not use_checkpointer:
-        print("⚠️ Checkpointer 已禁用（调试模式）")
+    # 默认关闭 checkpointer;产品会话历史由 message_store 管理
+    checkpointer = None
+    if use_checkpointer:
+        print("⚠️ use_checkpointer=True 当前已弃用(checkpoint 表保留但 Agent 不写入)")
 
     # 获取全局记忆存储
     try:
@@ -237,8 +250,11 @@ def init_compiled_agent(
 - image_understanding: 图像理解
 - list_mcp_tools: 查询 MCP 工具目录
 
-**记忆工具** (全局记忆，跨会话保留):
-- save_memory: 保存重要信息（如用户偏好、关键事实）
+**知识库工具**(当用户问题涉及内部资料时调用):
+- search_knowledge_base: 检索企业内部文档/手册/制度/项目背景
+
+**记忆工具** (全局记忆,跨会话保留):
+- save_memory: 保存重要信息(如用户偏好、关键事实)
 - search_memory: 搜索历史记忆
 - list_memories: 查看所有记忆
 - delete_memory: 删除记忆
@@ -246,11 +262,14 @@ def init_compiled_agent(
 {mcp_hint}
 
 **执行要求**:
-1. 当用户表达偏好、重要事实、计划时，主动调用 save_memory 保存
-2. 回答问题时，先 search_memory 查询是否有相关记忆
-3. 如果用户消息包含图片 URL，调用 `image_understanding` 获取图片内容
-4. 如果需要 MCP 工具但不确定有哪些，先调用 `list_mcp_tools` 查看
-5. 记忆可跨会话使用，帮助你更好地个性化服务
+1. 当用户表达偏好、重要事实、计划时,主动调用 save_memory 保存
+2. 回答问题时,先 search_memory 查询是否有相关记忆
+3. 如果用户消息包含图片 URL,调用 `image_understanding` 获取图片内容
+4. 如果用户问"这个产品怎么用""文档第X章""内部资料""制度"等问题,**必须先调用 search_knowledge_base**
+5. 闲聊/通用知识(科学/历史/常识)/纯创作,**不要调用 search_knowledge_base**
+6. 检索结果不足时,明确告知用户知识库中没有找到依据,**不得编造内部事实**
+7. 如果需要 MCP 工具但不确定有哪些,先调用 `list_mcp_tools` 查看
+8. 记忆可跨会话使用,帮助你更好地个性化服务
 """
 
     agent = create_agent(

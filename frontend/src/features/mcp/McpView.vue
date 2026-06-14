@@ -100,9 +100,12 @@ function getStatusClass(status: string) {
 <template>
   <div class="mcp-view">
     <div class="mcp-header">
-      <h2>MCP 工具管理</h2>
+      <h2>外部工具</h2>
       <button class="sage-btn-primary" @click="showAddForm = true">+ 添加服务</button>
     </div>
+    <p class="mcp-view__notice">
+      外部工具当前仅供 Sage Chat 使用。外部 Agent 暂时只能使用 Sage 的知识库和记忆能力。
+    </p>
 
     <div v-if="showAddForm" class="mcp-form-card">
       <h3>添加 MCP 服务器</h3>
@@ -173,7 +176,16 @@ function getStatusClass(status: string) {
 
 <style lang="scss" scoped>
 .mcp-view { max-width: 900px; margin: 0 auto; }
-.mcp-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-xl); h2 { margin: 0; font-size: var(--text-2xl); } }
+.mcp-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-md); h2 { margin: 0; font-size: var(--text-2xl); } }
+.mcp-view__notice {
+  background: var(--sage-surface);
+  border-left: 3px solid var(--sage-info);
+  padding: var(--space-sm) var(--space-md);
+  color: var(--sage-text-tertiary);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-lg);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
 .sage-btn-primary { padding: var(--space-sm) var(--space-lg); background: var(--sage-accent); color: white; border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; &:hover { background: var(--sage-accent-light); } }
 .sage-btn-secondary { padding: var(--space-sm) var(--space-lg); background: var(--sage-surface-active); color: var(--sage-text-primary); border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; }
 .sage-btn-ghost { padding: var(--space-xs) var(--space-sm); background: transparent; color: var(--sage-text-secondary); border-radius: var(--radius-sm); cursor: pointer; }

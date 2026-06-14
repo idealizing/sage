@@ -69,3 +69,61 @@ export function fetchReindexDocument(docId: string) {
     method: 'POST'
   })
 }
+
+export interface DocumentDetail {
+  id: string
+  knowledge_base_id: string
+  filename: string
+  file_type: string
+  status: string
+  current_revision_id?: string
+  created_at: string
+  job_status?: string | null
+  job_progress?: number | null
+  error_message?: string | null
+}
+
+export function fetchDocumentDetail(docId: string) {
+  return request<DocumentDetail>({
+    url: `/documents/${docId}`,
+    method: 'GET'
+  })
+}
+
+export interface SearchHit {
+  chunk_id: string
+  document_id: string
+  knowledge_base_id: string
+  content: string
+  context_content: string
+  page_start: number
+  page_end: number
+  section_path: string[]
+  score: number
+  search_type: string
+}
+
+export function fetchKBSearch(params: {
+  query: string
+  knowledge_base_ids: string[]
+  top_k?: number
+  document_id?: string
+}) {
+  return request<{ chunks: SearchHit[]; total: number; query_time_ms: number; search_types: string[] }>({
+    url: `/search/`,
+    method: 'POST',
+    data: {
+      query: params.query || ' ',
+      knowledge_base_ids: params.knowledge_base_ids,
+      top_k: params.top_k ?? 10,
+      filters: params.document_id ? { document_id: params.document_id } : undefined
+    }
+  })
+}
+
+export function fetchKBSearchHealth() {
+  return request<{ status: string; service: string }>({
+    url: `/search/health`,
+    method: 'GET'
+  })
+}

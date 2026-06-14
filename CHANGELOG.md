@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.0-rc.2
+
+### Fixed (P0 production bugs)
+
+- **Worker ingestion now succeeds end-to-end.** Replaced the JSONB-encoded embedding column with pgvector `halfvec(1024)` + HNSW index. Vector search uses the native `<=>` cosine operator instead of `UNNEST(embedding::float[])` (Bug B). `embedding_service.vector_to_db_format()` now writes `[v1,v2,...]` halfvec literals that PostgreSQL accepts directly.
+- **`session_id` is now a deterministic UUID5** derived from `(user_id, raw_session_id)`. `f"{user_id}:{raw_session_id}"` composite strings are gone (Bug C). API responses keep returning the raw client-visible session_id; the hash is internal. `citation_service` and `get_session_messages` no longer rely on a string-prefix `startswith` check that was silently dropping every history query.
+- **Worker crash on `parent_chunk_id`** — `chunk_service` was emitting literal `"parent_{N}"` strings into a UUID column. Parents are virtual (their content lives in the child's `context_content` field), so `parent_chunk_id` is now always `NULL` on insert.
+- **chat_messages schema drift** — production schema has `workspace_id`, `user_id`, and `citations` (`uuid[]`) columns that are `NOT NULL`. `citation_service.save_message` now requires those parameters and inlines the citation chunk_id array; the standalone `citations` table is no longer written from this service.
+- **`format_citations_for_response`** returns `List[Dict]` (not `Dict`), and no longer runs N+1 `SELECT filename FROM documents` queries — it batches into a single `WHERE id = ANY(...)`.
+
+### Verified
+
+- `scripts/smoke/05_document_upload.sh` → ready in 2 polls.
+- `scripts/smoke/06_search.sh` → hybrid search returns results, no `CannotCoerce`.
+- `scripts/smoke/07_chat_rag.sh` → 200 OK with citation, answer grounded in the retrieved context.
+- `scripts/smoke/08_chat_plain.sh` → unchanged.
+- Manual multi-turn: `POST /chat-rag` with raw session_id, then `GET /chat-rag/sessions/{raw_session_id}/messages` returns both the user and assistant messages — UUID5 roundtrip works.
+- Worker journal: no SIGBUS / status=138 since restart; no Python tracebacks.
+
+### New files
+
+- `backend/src/sage/modules/knowledge/services/session_utils.py` — `derive_session_id(user_id, raw_session_id)`.
+- `backend/migrations/versions/stage8_rag_pgvector.py` — pgvector migration (extensible for backfill on populated environments).
+
 ## 1.0.0-rc.1
 
 - Reorganized the backend as a `src/sage` modular monolith.

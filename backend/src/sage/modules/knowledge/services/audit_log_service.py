@@ -1,4 +1,5 @@
 """Audit log service for security events"""
+import json
 import uuid
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
@@ -19,21 +20,38 @@ class AuditLogService:
         resource_id: Optional[str] = None,
         details: Optional[Dict[str, Any]] = None,
         ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None
+        user_agent: Optional[str] = None,
+        agent_id: Optional[str] = None,
+        principal_type: str = "user",
+        source: str = "web",
     ) -> str:
-        """Log an audit event - matches audit_events table schema"""
+        """Log an audit event - matches audit_events table schema (post-stage10).
+
+        New kwargs (stage10 migration):
+          - ``agent_id``: external Agent id (mutually exclusive with user_id at the
+            application layer; both may be set so the row is searchable by either).
+          - ``principal_type``: ``"user"`` (default, JWT) or ``"agent"`` (API key).
+          - ``source``: ``"web"`` (default, frontend/REST) / ``"chat"`` (Sage
+            Chat) / ``"mcp"`` (external Agent MCP).
+        """
         event_id = str(uuid.uuid4())
 
         async with pool.connection() as conn:
+            # details is JSONB; must be a real JSON document, not str(dict).
+            # We send the dict and let psycopg's auto-adapt handle it (or
+            # explicitly json.dumps if the driver doesn't auto-adapt).
+            details_json = json.dumps(details, ensure_ascii=False) if details else None
             await conn.execute(
                 """
                 INSERT INTO audit_events (
                     id, action, resource_type, user_id, workspace_id, knowledge_base_id,
-                    resource_id, details, ip_address, user_agent, created_at
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                    resource_id, details, ip_address, user_agent, created_at,
+                    agent_id, principal_type, source
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, NOW(), %s, %s, %s)
                 """,
                 (event_id, action, resource_type, user_id, workspace_id, knowledge_base_id,
-                 resource_id, str(details) if details else None, ip_address, user_agent)
+                 resource_id, details_json, ip_address, user_agent,
+                 agent_id, principal_type, source)
             )
 
         return event_id
