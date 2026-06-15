@@ -4,8 +4,11 @@
 - 连接池管理
 - 初始化 setup()
 """
+import logging
 from langgraph.store.postgres.aio import AsyncPostgresStore
 from sage.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 # 全局存储实例
 _store: AsyncPostgresStore | None = None
@@ -44,9 +47,10 @@ async def init_store() -> AsyncPostgresStore:
                     "embed": embeddings,
                     "fields": ["content"]  # 对 content 字段建立向量索引
                 }
-                print(f"✅ 已配置 pgvector 语义检索 (model={embedding_model}, dims={embedding_dims})")
+                logger.info("pgvector semantic search configured (model=%s, dims=%d)",
+                            embedding_model, embedding_dims)
             except Exception as e:
-                print(f"⚠️ Embedding 初始化失败，将使用关键词检索: {e}")
+                logger.warning("Embedding init failed, falling back to keyword search: %s", e)
         else:
             missing = []
             if not embedding_base_url:
@@ -55,7 +59,8 @@ async def init_store() -> AsyncPostgresStore:
                 missing.append("EMBEDDING_API_KEY")
             if not embedding_model:
                 missing.append("EMBEDDING_MODEL_ID")
-            print(f"ℹ️ 未配置 Embedding，将使用关键词检索（设置 {'/'.join(missing)} 启用语义检索）")
+            logger.info("Embedding not configured, using keyword search (set %s to enable semantic search)",
+                        "/".join(missing))
 
         # from_conn_string 返回异步上下文管理器
         _store_ctx = AsyncPostgresStore.from_conn_string(
@@ -69,7 +74,7 @@ async def init_store() -> AsyncPostgresStore:
 
         # 创建表和索引
         await _store.setup()
-        print("✅ 记忆存储层初始化完成")
+        logger.info("Memory store layer initialized")
 
     return _store
 
@@ -81,7 +86,7 @@ async def close_store():
         try:
             await _store_ctx.__aexit__(None, None, None)
         except Exception as e:
-            print(f"⚠️ 关闭存储连接时出错: {e}")
+            logger.warning("Error closing store connection: %s", e)
         finally:
             _store = None
             _store_ctx = None

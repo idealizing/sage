@@ -191,23 +191,20 @@ class TestAggregateKBAgentCountArchived:
     """P0.5: archived KBs must report ``agent_count = 0`` even when an agent
     with NULL allowed_kb_ids (all-access) lives in the same workspace.
 
-    The fix lives in ``_aggregate_kb_stats`` (knowledge_bases_api.py:149):
-    the LEFT JOIN agents ON clause now includes ``AND kb.status = 'active'``
-    so archived KB rows in the output map stay at the zero default.
+    The fix lives in ``aggregate_stats`` (kb_service.py) — the LEFT JOIN
+    agents ON clause includes ``AND kb.status = 'active'`` so archived KB
+    rows in the output map stay at the zero default.
+
+    Post Layer-1 refactor: ``_aggregate_kb_stats`` moved from
+    ``knowledge_bases_api.py`` to ``kb_service.aggregate_stats``.
     """
 
     @pytest.mark.asyncio
     async def test_archived_kb_agent_count_is_zero(self):
-        from sage.modules.knowledge.knowledge_bases_api import _aggregate_kb_stats
+        from sage.modules.knowledge.services.kb_service import kb_service
 
-        # Two KBs: one active (KB_ID_1), one archived (KB_ID_2).
-        # The agent JOIN is what we care about: even if a row joins, the
-        # archived-KB ON clause filter should drop it.
         agent_rows = [
-            (KB_ID_1, 2),  # active KB sees 2 agents
-            # Note: no row for KB_ID_2 in agent_rows — the SQL filter
-            # prevents the LEFT JOIN from picking it up because
-            # ``kb.status = 'active'`` fails for archived KBs.
+            (KB_ID_1, 2),
         ]
         mock_pool, _ = _wire_pool_aggregate(
             doc_rows=[],
@@ -215,20 +212,17 @@ class TestAggregateKBAgentCountArchived:
             agent_rows=agent_rows,
         )
 
-        with patch("sage.modules.knowledge.knowledge_bases_api.pool", mock_pool):
-            stats = await _aggregate_kb_stats([KB_ID_1, KB_ID_2])
+        with patch("sage.modules.knowledge.services.kb_service.pool", mock_pool):
+            stats = await kb_service.aggregate_stats([KB_ID_1, KB_ID_2])
 
-        # Active KB: 2 agents reported.
         assert stats[KB_ID_1]["agent_count"] == 2
-        # Archived KB: zero default preserved — the JOIN filter prevented
-        # the all-access agent from being counted.
         assert stats[KB_ID_2]["agent_count"] == 0
 
     @pytest.mark.asyncio
     async def test_aggregate_uses_kb_status_active_in_join(self):
         """Belt-and-suspenders: the JOIN ON clause literally contains the
         archived filter, so a future SQL rewrite can't silently regress."""
-        from sage.modules.knowledge.knowledge_bases_api import _aggregate_kb_stats
+        from sage.modules.knowledge.services.kb_service import kb_service
 
         captured_sql = []
 
@@ -246,14 +240,13 @@ class TestAggregateKBAgentCountArchived:
         mock_pool = MagicMock()
         mock_pool.connection = MagicMock(return_value=cm)
 
-        with patch("sage.modules.knowledge.knowledge_bases_api.pool", mock_pool):
-            await _aggregate_kb_stats([KB_ID_1])
+        with patch("sage.modules.knowledge.services.kb_service.pool", mock_pool):
+            await kb_service.aggregate_stats([KB_ID_1])
 
-        # Find the agents query (3rd of three queries in the helper).
         agent_sql = next(s for s in captured_sql if "LEFT JOIN agents" in s)
         assert "AND kb.status = 'active'" in agent_sql, (
             "P0.5: archived KBs leak into agent_count when the JOIN filter "
-            "is missing — see knowledge_bases_api.py:_aggregate_kb_stats"
+            "is missing — see kb_service.py:aggregate_stats"
         )
 
 

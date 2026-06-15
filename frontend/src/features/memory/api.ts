@@ -5,6 +5,13 @@ import { request } from '@/shared/request'
 export type MemoryType = 'entity' | 'preference' | 'fact' | 'event'
 export type MemorySource = 'chat' | 'mcp' | 'web' | string
 
+/**
+ * 记忆 metadata 是开放 key-value 表(后端可能塞任意 JSON)。
+ * 用 `unknown` 而非 `any`:使用方必须 narrow 才能进一步取值,避免
+ * 隐式 any 链式污染整条调用栈。
+ */
+export type MemoryMetadata = Record<string, unknown>
+
 export interface MemoryDetail {
   key: string
   type: MemoryType
@@ -14,7 +21,7 @@ export interface MemoryDetail {
   source_session: string | null
   source: MemorySource | null
   entities: string[]
-  metadata: Record<string, any>
+  metadata: MemoryMetadata
   created_at: string
   updated_at: string
   score?: number | null
@@ -50,17 +57,17 @@ export interface MemoryCreateRequest {
   confidence?: number
   source_session?: string
   entities?: string[]
-  metadata?: Record<string, any>
+  metadata?: MemoryMetadata
 }
 
 export interface MemoryUpdateRequest {
   content?: string
   confidence?: number
   entities?: string[]
-  metadata?: Record<string, any>
+  metadata?: MemoryMetadata
 }
 
-function toQuery(params: MemoryListParams | Record<string, any>): string {
+function toQuery(params: MemoryListParams | Record<string, unknown>): string {
   const usp = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) {
     if (v === undefined || v === null || v === '') continue
@@ -132,8 +139,18 @@ export interface MemoryPoint {
   keyword: string
 }
 
+/**
+ * Viz 接口的 `clusters` / `stats` 是后端 ad-hoc 字段,前端只用
+ * `points`,其它字段用 `unknown` 兜底(不强制 consumers 处理)。
+ */
+export interface MemoryVisualizationResponse {
+  points: MemoryPoint[]
+  clusters: unknown[]
+  stats: Record<string, unknown>
+}
+
 export function fetchMemoryVisualization(method: 'pca' | 'umap' | 'tsne' = 'pca') {
-  return request<{ points: MemoryPoint[]; clusters: any[]; stats: any }>({
+  return request<MemoryVisualizationResponse>({
     url: `/memory-viz/visualize?method=${method}`,
     method: 'GET',
   })

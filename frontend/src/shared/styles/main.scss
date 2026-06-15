@@ -1,43 +1,248 @@
+/* ============================================================================
+ * Sage Design Tokens — Phase 1
+ *
+ * 视觉方向: Botanical Field Notebook × Engineering Console
+ * 调色: 暖灰偏苔绿中性 + Dried Sage accent (#5F7969)
+ * 字体: General Sans (body) / Fraunces (display) / Commit Mono (mono)
+ *
+ * 双主题: dark 默认 / [data-theme="light"] 覆盖。两套主题都全量定义,
+ * 不在 light 主题留补丁式空缺。
+ *
+ * 旧 `--sage-*` 别名保 grep 兼容,但执行时新代码应使用 `--color-*` 语义层。
+ * ============================================================================ */
+
+
+/* ---------------------------------------------------------------------------
+ * Fonts (self-hosted under /public/fonts/)
+ *
+ * 实际文件结构(由 `scripts/check-fonts.mjs` 校验):
+ *  - General Sans: 4 个 weight-specific woff2 (400/500/600/700)
+ *      Fontshare 不发 variable 版本,只发按 weight 拆分的 static 字体
+ *  - Fraunces: 1 个 woff2,覆盖 weight 100-900 + opsz 9-144
+ *      Google Fonts CSS API 用 unicode-range 切 subset,latin subset 单文件
+ *      已含 opsz 可变轴。SOFT/WONK 风格轴不暴露在 Google Fonts 上,放弃
+ *      (plan 签名设计语言不依赖这两个轴)
+ *  - Commit Mono: 2 个 ttf (400/700),无 woff2
+ *      Fontshare v2 CSS API 不收录此字体,GitHub release 只发 ttfautohint ttf
+ *      体积大一些(每字重 ~380KB vs woff2 ~30KB),但 CJK 路径不经过它
+ *
+ * 缺失时浏览器降级到 fallback 字体栈(`font-display: swap`)。详细放置说明
+ * 见 /data/sage/frontend/public/fonts/README.md
+ * --------------------------------------------------------------------------- */
+
+/* === General Sans (Fontshare) — body / UI === */
+@font-face {
+  font-family: 'General Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/sage/fonts/general-sans/GeneralSans-400-Regular.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'General Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/sage/fonts/general-sans/GeneralSans-500-Medium.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'General Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/sage/fonts/general-sans/GeneralSans-600-Semibold.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'General Sans';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/sage/fonts/general-sans/GeneralSans-700-Bold.woff2') format('woff2');
+}
+
+/* === Fraunces (Google Fonts) — display / headings ===
+ * 单一 woff2 内部含 weight 100-900 + opsz 9-144 axes。
+ * 用 `font-weight: 100 900` 范围声明让浏览器按需匹配。 */
+@font-face {
+  font-family: 'Fraunces';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/sage/fonts/fraunces/Fraunces-Latin.woff2') format('woff2-variations'),
+       url('/sage/fonts/fraunces/Fraunces-Latin.woff2') format('woff2');
+}
+
+/* === Commit Mono (GitHub release) — code / numbers / marginalia === */
+@font-face {
+  font-family: 'Commit Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/sage/fonts/commit-mono/CommitMono-400-Regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Commit Mono';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/sage/fonts/commit-mono/CommitMono-700-Regular.ttf') format('truetype');
+}
+
+
+/* ---------------------------------------------------------------------------
+ * :root — Dark theme (default)
+ * --------------------------------------------------------------------------- */
+
 :root {
-  /* === Colors === */
-  --sage-bg: #0d0d0f;
-  --sage-surface: #16161a;
-  --sage-surface-hover: #1e1e24;
-  --sage-surface-active: #25252d;
-  --sage-surface-elevated: #1a1a20;
+  /* === Neutral ramp (11 阶, 暖灰偏苔绿 HSL ≈ 90° 4% L) === */
+  --sage-neutral-0: #0E100D;
+  --sage-neutral-50: #13160F;
+  --sage-neutral-100: #191C16;
+  --sage-neutral-200: #22251D;
+  --sage-neutral-300: #2D3127;
+  --sage-neutral-400: #3B3E34;
+  --sage-neutral-500: #5E6256;
+  --sage-neutral-600: #80847A;
+  --sage-neutral-700: #A5A9A0;
+  --sage-neutral-800: #CACEC5;
+  --sage-neutral-900: #E3E5DD;
+  --sage-neutral-1000: #F4F5EE;
 
-  --sage-text-primary: #f0f0f5;
-  --sage-text-secondary: #a0a0b0;
-  --sage-text-tertiary: #6c6c7d;
-  --sage-text-muted: #4a4a5a;
+  /* RGB triplets for rgba() composition without color-mix() */
+  --sage-neutral-0-rgb: 14, 16, 13;
+  --sage-neutral-100-rgb: 25, 28, 22;
+  --sage-neutral-400-rgb: 59, 62, 52;
+  --sage-neutral-700-rgb: 165, 169, 160;
+  --sage-neutral-900-rgb: 227, 229, 221;
+  --sage-neutral-1000-rgb: 244, 245, 238;
 
-  --sage-accent: #2f6f73;
-  --sage-accent-light: #3d8a8f;
-  --sage-accent-dark: #183f43;
-  --sage-accent-rgb: 47, 111, 115;
+  /* === Accent ramp (Dried Sage, anchor #5F7969) === */
+  --sage-accent-50: #1A2520;
+  --sage-accent-100: #22302A;
+  --sage-accent-200: #2D4036;
+  --sage-accent-300: #3D5546;
+  --sage-accent-400: #5F7969;
+  --sage-accent-500: #7A9483; /* dark theme 上提亮主色 */
+  --sage-accent-600: #9AB09F;
+  --sage-accent-700: #B8C9BA;
+  --sage-accent-800: #D2DDD2;
+  --sage-accent-900: #E8EEE7;
 
-  --sage-success: #10b981;
-  --sage-warning: #f59e0b;
-  --sage-error: #ef4444;
-  --sage-info: #3b82f6;
+  --sage-accent-500-rgb: 122, 148, 131;
 
-  /* Message Colors */
-  --sage-user-msg: rgba(47, 111, 115, 0.15);
-  --sage-user-msg-border: rgba(47, 111, 115, 0.3);
-  --sage-assistant-msg: rgba(30, 30, 36, 0.8);
-  --sage-assistant-msg-border: rgba(60, 60, 75, 0.5);
+  /* === Semantic color layer === */
+  /* Backgrounds */
+  --color-bg-app: var(--sage-neutral-0);
+  --color-bg-surface: var(--sage-neutral-50);
+  --color-bg-elevated: var(--sage-neutral-100);
+  --color-bg-hover: var(--sage-neutral-200);
+  --color-bg-active: var(--sage-neutral-300);
+  --color-bg-inverse: var(--sage-neutral-1000);
 
-  /* === Code Block === */
-  --sage-code-bg: #1a1a20;
+  /* Text */
+  --color-text-primary: var(--sage-neutral-800);
+  --color-text-secondary: var(--sage-neutral-700);
+  --color-text-tertiary: var(--sage-neutral-600);
+  --color-text-muted: var(--sage-neutral-500);
+  --color-text-heading: var(--sage-neutral-900);
+  --color-text-inverse: var(--sage-neutral-0);
+  --color-text-on-accent: var(--sage-neutral-0);
 
-  /* === Border Radius === */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
+  /* Borders */
+  --color-border-default: var(--sage-neutral-400);
+  --color-border-subtle: var(--sage-neutral-300);
+  --color-border-strong: var(--sage-neutral-500);
+  --color-border-focus: var(--sage-accent-500);
+  --color-hairline: rgba(165, 169, 160, 0.18); /* neutral-700 @ 18% */
+
+  /* Accent — semantic aliases */
+  --color-accent: var(--sage-accent-500);
+  --color-accent-hover: var(--sage-accent-400);
+  --color-accent-pressed: var(--sage-accent-300);
+  --color-accent-subtle: var(--sage-accent-100);
+  --color-accent-fg: var(--sage-neutral-0); /* 主色 on 时的文字色 */
+
+  /* === Semantic status pairs (双主题 × 3 态) === */
+  /* success — 苔藓 */
+  --color-status-success-bg: #1A2A1E;
+  --color-status-success-fg: #9CB897;
+  --color-status-success-border: #3D5D3E;
+
+  /* warning — 干稻草 */
+  --color-status-warning-bg: #2C2418;
+  --color-status-warning-fg: #D4B679;
+  --color-status-warning-border: #594832;
+
+  /* error — 铁锈红 */
+  --color-status-error-bg: #2C1C18;
+  --color-status-error-fg: #D49382;
+  --color-status-error-border: #5C3A30;
+
+  /* info — 矿物蓝 */
+  --color-status-info-bg: #1B252C;
+  --color-status-info-fg: #94B0C0;
+  --color-status-info-border: #3C5564;
+
+  /* === Overlay === */
+  --color-overlay-scrim: rgba(8, 9, 7, 0.62);
+  --color-overlay-strong: rgba(8, 9, 7, 0.82);
+  --color-overlay-soft: rgba(244, 245, 238, 0.04);
+
+  /* === Focus ring (双线书脊) === */
+  --ring-focus-inset: var(--color-bg-app);
+  --ring-focus-outer: var(--color-accent);
+  --ring-focus:
+    inset 0 0 0 1px var(--ring-focus-inset),
+    0 0 0 2px var(--ring-focus-outer);
+
+  /* === Code block === */
+  --sage-code-bg: var(--sage-neutral-100);
+  --sage-code-fg: var(--color-text-primary);
+
+  /* === User / assistant message bubbles (chat) === */
+  --sage-user-msg-bg: var(--sage-accent-200);
+  --sage-user-msg-border: var(--sage-accent-300);
+  --sage-user-msg-fg: var(--color-text-on-accent);
+  --sage-assistant-msg-bg: var(--sage-neutral-100);
+  --sage-assistant-msg-border: var(--color-hairline);
+
+  /* === Legacy `--sage-*` aliases (kept for grep compatibility while features
+   * migrate; new code SHOULD reference --color-* instead) === */
+  --sage-bg: var(--color-bg-app);
+  --sage-surface: var(--color-bg-surface);
+  --sage-surface-hover: var(--color-bg-hover);
+  --sage-surface-active: var(--color-bg-active);
+  --sage-surface-elevated: var(--color-bg-elevated);
+
+  --sage-text-primary: var(--color-text-primary);
+  --sage-text-secondary: var(--color-text-secondary);
+  --sage-text-tertiary: var(--color-text-tertiary);
+  --sage-text-muted: var(--color-text-muted);
+
+  --sage-accent: var(--sage-accent-500);
+  --sage-accent-light: var(--sage-accent-400);
+  --sage-accent-dark: var(--sage-accent-300);
+  --sage-accent-rgb: var(--sage-accent-500-rgb);
+
+  --sage-success: var(--color-status-success-fg);
+  --sage-warning: var(--color-status-warning-fg);
+  --sage-error: var(--color-status-error-fg);
+  --sage-info: var(--color-status-info-fg);
+
+  /* === Radius (圆角阶梯, 故意不统一) === */
+  --radius-xs: 2px;   /* Button / Pill 方 / Pagination */
+  --radius-sm: 3px;   /* Input / Select / Textarea */
+  --radius-md: 4px;   /* Tooltip */
+  --radius-lg: 6px;   /* Card / Modal / Drawer */
+  --radius-xl: 8px;   /* Dialog elevated */
   --radius-full: 9999px;
 
   /* === Spacing === */
+  --space-2xs: 2px;
   --space-xs: 4px;
   --space-sm: 8px;
   --space-md: 12px;
@@ -45,41 +250,118 @@
   --space-xl: 24px;
   --space-2xl: 32px;
   --space-3xl: 48px;
+  --space-4xl: 64px;
 
   /* === Typography === */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', Consolas, Monaco, monospace;
+  --font-body:
+    'General Sans',
+    'PingFang SC',
+    'HarmonyOS Sans SC',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    system-ui,
+    sans-serif;
 
-  --text-xs: 11px;
+  --font-display:
+    'Fraunces',
+    'Source Han Serif SC',
+    'Noto Serif CJK SC',
+    Georgia,
+    serif;
+
+  --font-mono:
+    'Commit Mono',
+    'JetBrains Mono',
+    ui-monospace,
+    'SF Mono',
+    Menlo,
+    Monaco,
+    Consolas,
+    'DejaVu Sans Mono',
+    'Liberation Mono',
+    monospace;
+
+  /* Legacy aliases */
+  --font-sans: var(--font-body);
+
+  /* 字号 (px + line-height + letter-spacing) */
+  --text-2xs: 10px;
+  --text-xs: 12px;
   --text-sm: 13px;
-  --text-base: 14px;
-  --text-md: 15px;
-  --text-lg: 16px;
-  --text-xl: 18px;
-  --text-2xl: 22px;
+  --text-base: 14.5px;
+  --text-md: 16px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --text-3xl: 40px;
+  --text-display: 56px;
 
+  /* Line heights */
+  --lh-tight: 1.15;
+  --lh-snug: 1.25;
+  --lh-base: 1.5;
+  --lh-loose: 1.6;
+  --lh-relaxed: 1.7;
+
+  /* Letter spacing */
+  --tracking-display: -0.03em;
+  --tracking-heading: -0.02em;
+  --tracking-tight: -0.01em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.01em;
+  --tracking-marginalia: 0.06em;
+
+  /* Font weights */
   --font-normal: 400;
   --font-medium: 500;
   --font-semibold: 600;
   --font-bold: 700;
 
-  /* === Shadows === */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --shadow-glow: 0 0 20px rgba(47, 111, 115, 0.15);
-  --shadow-accent: 0 4px 16px rgba(47, 111, 115, 0.25);
+  /* === Shadows (only used by truly elevated elements) === */
+  --shadow-xs: 0 1px 0 rgba(0, 0, 0, 0.4);
+  --shadow-sm:
+    0 2px 8px -2px rgba(0, 0, 0, 0.5),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md:
+    0 12px 32px -8px rgba(0, 0, 0, 0.7),
+    0 4px 8px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 24px 64px -16px rgba(0, 0, 0, 0.85);
+  /* Legacy alias */
+  --shadow-glow: var(--shadow-sm);
+  --shadow-accent: 0 4px 16px rgba(122, 148, 131, 0.25);
 
-  /* === Easing Curves === */
+  /* === Easing / Motion === */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
 
-  /* === Transitions === */
-  --transition-fast: 200ms var(--ease-out);
-  --transition-base: 300ms var(--ease-out);
-  --transition-slow: 500ms var(--ease-out);
+  --transition-fast: 160ms var(--ease-out);
+  --transition-base: 240ms var(--ease-out);
+  --transition-slow: 420ms var(--ease-out);
+
+  /* === Z-index scale === */
+  --z-base: 0;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-header: 300;
+  --z-sidebar: 400;
+  --z-overlay: 900;
+  --z-modal: 950;
+  --z-toast: 980;
+  --z-lightbox: 990;
+  --z-tooltip: 1000;
+
+  /* === Breakpoints (also exposed as SCSS via the `up` mixin below) === */
+  --bp-sm: 640px;
+  --bp-md: 768px;
+  --bp-lg: 1024px;
+  --bp-xl: 1280px;
+
+  /* === Disabled / muted === */
+  --opacity-disabled: 0.42;
+  --opacity-muted: 0.72;
 
   /* === Layout === */
   --sidebar-width: 280px;
@@ -87,38 +369,189 @@
   --input-max-width: 850px;
 }
 
-/* === Light Theme === */
+
+/* ---------------------------------------------------------------------------
+ * Light theme — 米色纸面,sage accent 保持原值,所有语义色重新覆盖
+ * --------------------------------------------------------------------------- */
+
 [data-theme="light"] {
-  --sage-bg: #f5f5f7;
-  --sage-surface: #ffffff;
-  --sage-surface-hover: #f0f0f2;
-  --sage-surface-active: #e8e8eb;
-  --sage-surface-elevated: #ffffff;
-  --sage-text-primary: #1a1a1f;
-  --sage-text-secondary: #5a5a6e;
-  --sage-text-tertiary: #8a8a9e;
-  --sage-text-muted: #b0b0c0;
-  --sage-user-msg: rgba(47, 111, 115, 0.1);
-  --sage-user-msg-border: rgba(47, 111, 115, 0.2);
-  --sage-assistant-msg: rgba(255, 255, 255, 0.8);
-  --sage-assistant-msg-border: rgba(200, 200, 210, 0.5);
-  --sage-code-bg: #f8f8fa;
+  /* Neutral ramp (light, 翻转 + 暖化) */
+  --sage-neutral-0: #F4F1E8;
+  --sage-neutral-50: #ECE9DD;
+  --sage-neutral-100: #E1DDCE;
+  --sage-neutral-200: #D2CDBA;
+  --sage-neutral-300: #B7B19A;
+  --sage-neutral-400: #95907C;
+  --sage-neutral-500: #737060;
+  --sage-neutral-600: #5B594B;
+  --sage-neutral-700: #43413A;
+  --sage-neutral-800: #2A2A23;
+  --sage-neutral-900: #1A1A17;
+  --sage-neutral-1000: #0B0B09;
+
+  --sage-neutral-0-rgb: 244, 241, 232;
+  --sage-neutral-100-rgb: 225, 221, 206;
+  --sage-neutral-400-rgb: 149, 144, 124;
+  --sage-neutral-700-rgb: 67, 65, 58;
+  --sage-neutral-900-rgb: 26, 26, 23;
+  --sage-neutral-1000-rgb: 11, 11, 9;
+
+  /* Accent ramp (light — keep #5F7969 as anchor, no提亮) */
+  --sage-accent-50: #EEF1EC;
+  --sage-accent-100: #DCE2D7;
+  --sage-accent-200: #BFC9B8;
+  --sage-accent-300: #9CAB95;
+  --sage-accent-400: #7A9180;
+  --sage-accent-500: #5F7969;
+  --sage-accent-600: #4D6356;
+  --sage-accent-700: #3D5246;
+  --sage-accent-800: #2C3D33;
+  --sage-accent-900: #1F2A24;
+
+  --sage-accent-500-rgb: 95, 121, 105;
+
+  /* Semantic backgrounds re-derived from light ramp */
+  --color-bg-app: var(--sage-neutral-0);
+  --color-bg-surface: var(--sage-neutral-50);
+  /* Hotfix 2026-06-14: 原写 --sage-neutral-1000 是 inverse/近黑,
+   * 让 Card/Input 在 light 主题变成「黑黢黢一坨」。正确语义是 100 (card surface 米白)。 */
+  --color-bg-elevated: var(--sage-neutral-100);
+  --color-bg-hover: var(--sage-neutral-200);
+  --color-bg-active: var(--sage-neutral-300);
+  --color-bg-inverse: var(--sage-neutral-1000);
+
+  --color-text-primary: var(--sage-neutral-800);
+  --color-text-secondary: var(--sage-neutral-700);
+  --color-text-tertiary: var(--sage-neutral-600);
+  --color-text-muted: var(--sage-neutral-500);
+  --color-text-heading: var(--sage-neutral-900);
+  --color-text-inverse: var(--sage-neutral-1000);
+  --color-text-on-accent: var(--sage-neutral-0);
+
+  --color-border-default: var(--sage-neutral-400);
+  --color-border-subtle: var(--sage-neutral-300);
+  --color-border-strong: var(--sage-neutral-500);
+  --color-border-focus: var(--sage-accent-500);
+  --color-hairline: rgba(67, 65, 58, 0.22); /* neutral-700 @ 22% */
+
+  --color-accent: var(--sage-accent-500);
+  --color-accent-hover: var(--sage-accent-600);
+  --color-accent-pressed: var(--sage-accent-700);
+  --color-accent-subtle: var(--sage-accent-100);
+  --color-accent-fg: var(--sage-neutral-1000);
+
+  /* Status pairs — light */
+  --color-status-success-bg: #DDE6D7;
+  --color-status-success-fg: #3D5C3E;
+  --color-status-success-border: #7A9670;
+
+  --color-status-warning-bg: #EDE3CC;
+  --color-status-warning-fg: #7A5C28;
+  --color-status-warning-border: #B0976B;
+
+  --color-status-error-bg: #EBD9D0;
+  --color-status-error-fg: #82321F;
+  --color-status-error-border: #B47A66;
+
+  --color-status-info-bg: #D8E1E8;
+  --color-status-info-fg: #385368;
+  --color-status-info-border: #7A95A8;
+
+  /* Overlay (light) */
+  --color-overlay-scrim: rgba(26, 26, 23, 0.40);
+  --color-overlay-strong: rgba(26, 26, 23, 0.62);
+  --color-overlay-soft: rgba(26, 26, 23, 0.04);
+
+  /* Code on paper */
+  --sage-code-bg: var(--sage-neutral-100);
+  --sage-code-fg: var(--color-text-primary);
+
+  --sage-user-msg-bg: var(--sage-accent-100);
+  --sage-user-msg-border: var(--sage-accent-300);
+  --sage-user-msg-fg: var(--sage-neutral-900);
+  --sage-assistant-msg-bg: var(--sage-neutral-50);
+  --sage-assistant-msg-border: var(--color-hairline);
+
+  /* Shadows — soften for light surface */
+  --shadow-xs: 0 1px 0 rgba(26, 26, 23, 0.06);
+  --shadow-sm:
+    0 2px 8px -2px rgba(26, 26, 23, 0.10),
+    0 1px 2px rgba(26, 26, 23, 0.06);
+  --shadow-md:
+    0 12px 32px -8px rgba(26, 26, 23, 0.14),
+    0 4px 8px rgba(26, 26, 23, 0.08);
+  --shadow-lg: 0 24px 64px -16px rgba(26, 26, 23, 0.20);
+  --shadow-accent: 0 4px 16px rgba(95, 121, 105, 0.20);
+
+  /* Legacy `--sage-*` aliases re-resolved against the new ramp */
+  --sage-bg: var(--color-bg-app);
+  --sage-surface: var(--color-bg-surface);
+  --sage-surface-hover: var(--color-bg-hover);
+  --sage-surface-active: var(--color-bg-active);
+  --sage-surface-elevated: var(--color-bg-elevated);
+  --sage-text-primary: var(--color-text-primary);
+  --sage-text-secondary: var(--color-text-secondary);
+  --sage-text-tertiary: var(--color-text-tertiary);
+  --sage-text-muted: var(--color-text-muted);
+  --sage-accent: var(--sage-accent-500);
+  --sage-accent-light: var(--sage-accent-400);
+  --sage-accent-dark: var(--sage-accent-300);
+  --sage-accent-rgb: var(--sage-accent-500-rgb);
+  --sage-success: var(--color-status-success-fg);
+  --sage-warning: var(--color-status-warning-fg);
+  --sage-error: var(--color-status-error-fg);
+  --sage-info: var(--color-status-info-fg);
 }
 
-/* === Global Reset === */
-*, *::before, *::after {
+
+/* ---------------------------------------------------------------------------
+ * SCSS responsive mixin (使用方式: `@include up(md) { ... }`)
+ *
+ * 注意: SCSS 变量与 CSS 变量分离 —— CSS 变量(--bp-*)用于运行时 JS / 组件,
+ * SCSS map 用于编译期 @media 语法。两者数值保持同步。
+ * --------------------------------------------------------------------------- */
+
+$breakpoints: (
+  sm: 640px,
+  md: 768px,
+  lg: 1024px,
+  xl: 1280px,
+);
+
+@mixin up($bp) {
+  @if not map-has-key($breakpoints, $bp) {
+    @error "Unknown breakpoint `#{$bp}`. Valid: #{map-keys($breakpoints)}.";
+  }
+  @media (min-width: map-get($breakpoints, $bp)) {
+    @content;
+  }
+}
+
+
+/* ---------------------------------------------------------------------------
+ * Global reset & base typography
+ * --------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   margin: 0;
   padding: 0;
-  font-family: var(--font-sans);
+  font-family: var(--font-body);
   font-size: var(--text-base);
-  background: var(--sage-bg);
-  color: var(--sage-text-primary);
+  line-height: var(--lh-loose);
+  letter-spacing: var(--tracking-normal);
+  background: var(--color-bg-app);
+  color: var(--color-text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'kern' 1, 'liga' 1;
+  text-rendering: optimizeLegibility;
 }
 
 #app {
@@ -127,7 +560,11 @@ html, body {
   flex-direction: column;
 }
 
-/* === Scrollbar (hover 时才显示) === */
+
+/* ---------------------------------------------------------------------------
+ * Scrollbar — hover-to-reveal,薄而克制
+ * --------------------------------------------------------------------------- */
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -139,17 +576,17 @@ html, body {
 
 ::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 3px;
-  transition: background 0.3s;
+  border-radius: var(--radius-full);
+  transition: background var(--transition-base);
 }
 
 :hover::-webkit-scrollbar-thumb,
 :focus-within::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.25);
+  background: rgba(var(--sage-neutral-700-rgb), 0.25);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.45);
+  background: rgba(var(--sage-neutral-700-rgb), 0.45);
 }
 
 /* Firefox */
@@ -158,24 +595,26 @@ html, body {
   scrollbar-color: transparent transparent;
 }
 
-/* === Selection === */
+
+/* ---------------------------------------------------------------------------
+ * Selection / Links / Buttons / Code / Focus
+ * --------------------------------------------------------------------------- */
+
 ::selection {
-  background: var(--sage-accent);
-  color: white;
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
 }
 
-/* === Links === */
 a {
-  color: var(--sage-accent-light);
+  color: var(--color-accent);
   text-decoration: none;
   transition: color var(--transition-fast);
 }
 
 a:hover {
-  color: var(--sage-accent);
+  color: var(--color-accent-hover);
 }
 
-/* === Buttons === */
 button {
   font-family: inherit;
   font-size: inherit;
@@ -185,13 +624,14 @@ button {
   color: inherit;
 }
 
-/* === Code === */
 code {
   font-family: var(--font-mono);
   font-size: 0.9em;
+  font-feature-settings: 'tnum' 1, 'cv02' 1, 'ss01' 1;
   background: var(--sage-code-bg);
+  color: var(--sage-code-fg);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 pre {
@@ -202,18 +642,23 @@ pre {
 
 pre code {
   display: block;
-  padding: 16px;
+  padding: var(--space-lg);
   background: var(--sage-code-bg);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-hairline);
 }
 
-/* === Focus === */
+/* 双线书脊 focus —— 不要 outline,改用 box-shadow 双层 */
 :focus-visible {
-  outline: 2px solid var(--sage-accent);
-  outline-offset: 2px;
+  outline: none;
+  box-shadow: var(--ring-focus);
 }
 
-/* === Utility Classes === */
+
+/* ---------------------------------------------------------------------------
+ * Utilities
+ * --------------------------------------------------------------------------- */
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -224,4 +669,99 @@ pre code {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* Marginalia 章节编号 —— signature 排版元素
+ * 用法: <span class="marginalia">§02 / KNOWLEDGE</span>
+ */
+.marginalia {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: var(--font-normal);
+  line-height: 1;
+  letter-spacing: var(--tracking-marginalia);
+  text-transform: uppercase;
+  color: var(--color-text-tertiary);
+  font-feature-settings: 'tnum' 1;
+}
+
+/* Filament scan — signature loading indicator
+ * 用法: <div class="filament-scan" aria-label="加载中" role="status"></div>
+ * 容器必须 position: relative
+ */
+.filament-scan {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.filament-scan::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 30%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-accent) 50%,
+    transparent 100%
+  );
+  animation: filament-sweep 1.4s var(--ease-in-out) infinite;
+}
+
+@keyframes filament-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(433%); /* 100% / 0.3 ≈ 333%; 加上自身宽度 100% */
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filament-scan::before {
+    animation-duration: 3s;
+  }
+}
+
+/* Hairline divider — signature element. 0.5px 物理像素,通过 scaleY 实现 */
+.hairline {
+  height: 1px;
+  background: var(--color-hairline);
+  transform: scaleY(0.5);
+  transform-origin: top;
+  border: 0;
+}
+
+.hairline--vertical {
+  width: 1px;
+  height: auto;
+  align-self: stretch;
+  transform: scaleX(0.5);
+  transform-origin: left;
+}
+
+/* 数字 utility — tabular figures for numeric displays */
+.numeric {
+  font-family: var(--font-mono);
+  font-feature-settings: 'tnum' 1, 'cv02' 1, 'ss01' 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reduced-motion overrides — disable non-essential transitions */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

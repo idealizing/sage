@@ -1,15 +1,35 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, inject } from 'vue'
+/**
+ * KnowledgeBaseView — 知识库列表页(KB 卡 / 表格切换 + 统计 + 过滤 + 检索)。
+ *
+ * Phase 5 改造:
+ *  - inject<any>('modal'|'toast') → useModal / useToast 类型化 facade
+ *  - sage-btn-primary → Button
+ *  - 工作空间 / 归档 / 排序 select → Select 原语
+ *  - humanBytes 抽到 shared/utils/format(沿用 P4 建的)
+ *  - "全部 / 处理中 / 就绪 / 失败" 状态 stats 用语义色 token(去 #f59e0b 硬编码)
+ *  - view-toggle(卡片/表格)用 Button variant=secondary + aria-pressed
+ *  - (e: any) → 真实 Event
+ *  - 8+ 处空态 → EmptyState
+ *  - getApiErrorMessage 统一错误归一
+ *  - 720px 媒体查询 → SCSS @media query(token-friendly)
+ */
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useKnowledgeStore, type KnowledgeBase } from '@/features/knowledge/store'
 import { useWorkspaceStore } from '@/features/workspace/store'
+import { Button, Select, EmptyState } from '@/shared/components'
+import type { SelectOption } from '@/shared/components'
+import { humanBytes } from '@/shared/utils/format'
+import { useModal, useToast } from '@/shared/composables'
+import { getApiErrorMessage } from '@/shared/utils/error'
 import KBCard from '@/features/knowledge/components/KBCard.vue'
 import KBTable from '@/features/knowledge/components/KBTable.vue'
 
 const knowledgeStore = useKnowledgeStore()
 const workspaceStore = useWorkspaceStore()
-const modalRef = inject<any>('modal')
-const toastRef = inject<any>('toast')
+const modal = useModal()
+const toast = useToast()
 const router = useRouter()
 
 const searchInput = ref<HTMLInputElement>()
@@ -30,13 +50,32 @@ async function switchWorkspace(id: string) {
   await knowledgeStore.fetchKBs(id)
 }
 
+const WS_OPTIONS = computed<SelectOption[]>(() =>
+  workspaceStore.workspaces.map(ws => ({
+    value: ws.id,
+    label: `${ws.name} (${ws.role})`,
+  }))
+)
+
+const ARCHIVE_OPTIONS: SelectOption[] = [
+  { value: 'active', label: '活跃' },
+  { value: 'archived', label: '已归档' },
+  { value: 'all', label: '全部' },
+]
+
+const SORT_OPTIONS: SelectOption[] = [
+  { value: 'updated', label: '最近更新' },
+  { value: 'name', label: '名称' },
+  { value: 'docs', label: '文档数' },
+]
+
 async function openCreateModal() {
-  const result = await modalRef?.value?.form({
+  const result = await modal.form({
     title: '创建知识库',
     fields: [
       { name: 'name', label: '名称', type: 'text', placeholder: '如:产品手册', required: true },
-      { name: 'description', label: '描述', type: 'textarea', placeholder: '可选,简要说明这个 KB 用途' }
-    ]
+      { name: 'description', label: '描述', type: 'textarea', placeholder: '可选,简要说明这个 KB 用途' },
+    ],
   })
   if (!result || !result.name?.trim()) return
   if (!workspaceStore.currentWorkspace) return
@@ -46,70 +85,70 @@ async function openCreateModal() {
       result.name.trim(),
       result.description?.trim() || ''
     )
-    toastRef?.value?.success('知识库已创建')
+    toast.success('知识库已创建')
     if (kb?.id) router.push(`/knowledge/${kb.id}`)
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '创建失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '创建失败'))
   }
 }
 
-function newWorkspace() {
-  workspaceStore.createWorkspace('新工作空间', `ws-${Date.now()}`)
-    .then(() => toastRef?.value?.success('已创建'))
-    .catch((e: any) => toastRef?.value?.error(e?.message))
+async function newWorkspace() {
+  try {
+    await workspaceStore.createWorkspace('新工作空间', `ws-${Date.now()}`)
+    toast.success('已创建')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e))
+  }
 }
 
-// Phase 1 #1: KB action menu 共享 — 卡片和表格都触发同一组 handler
 async function onEdit(kb: KnowledgeBase) {
-  const result = await modalRef?.value?.form({
+  const result = await modal.form({
     title: '编辑知识库',
     fields: [
       { name: 'name', label: '名称', type: 'text', required: true, value: kb.name },
-      { name: 'description', label: '描述', type: 'textarea', value: kb.description || '' }
-    ]
+      { name: 'description', label: '描述', type: 'textarea', value: kb.description || '' },
+    ],
   })
   if (!result || !result.name?.trim()) return
   try {
     await knowledgeStore.updateKnowledgeBase(kb.id, {
       name: result.name.trim(),
-      description: result.description?.trim() || ''
+      description: result.description?.trim() || '',
     })
-    toastRef?.value?.success('已更新')
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '更新失败')
+    toast.success('已更新')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '更新失败'))
   }
 }
 
 async function onArchive(kb: KnowledgeBase) {
-  const ok = await modalRef?.value?.confirm(
+  const ok = await modal.confirm(
     `确定归档「${kb.name}」吗?归档后默认列表不显示,但可从「归档」筛选恢复。`,
     '归档知识库'
   )
   if (!ok) return
   try {
     await knowledgeStore.archiveKnowledgeBase(kb.id)
-    toastRef?.value?.success('已归档')
-    // 当前若还是 'active' 视图,该 KB 应当从视图消失 — 重拉一次
+    toast.success('已归档')
     if (knowledgeStore.kbArchivedFilter === 'active' && workspaceStore.currentWorkspace) {
       await knowledgeStore.fetchKBs(workspaceStore.currentWorkspace.id)
     }
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '归档失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '归档失败'))
   }
 }
 
 async function onUnarchive(kb: KnowledgeBase) {
   try {
     await knowledgeStore.unarchiveKnowledgeBase(kb.id)
-    toastRef?.value?.success('已恢复')
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '恢复失败')
+    toast.success('已恢复')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '恢复失败'))
   }
 }
 
 async function onDelete(kb: KnowledgeBase) {
-  // 二次确认:输入名称(轻量) + 模态确认
-  const ok = await modalRef?.value?.confirm(
+  const ok = await modal.confirm(
     `确定删除「${kb.name}」吗?该操作会一并删除其所有文档与分块,且不可撤销。`,
     '删除知识库',
     { okLabel: '我已了解,删除', danger: true }
@@ -117,16 +156,10 @@ async function onDelete(kb: KnowledgeBase) {
   if (!ok) return
   try {
     await knowledgeStore.deleteKnowledgeBase(kb.id)
-    toastRef?.value?.success('已删除')
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '删除失败')
+    toast.success('已删除')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '删除失败'))
   }
-}
-
-function humanBytes(b: number): string {
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`
-  if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1)} MB`
-  return `${(b / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
 function handleGlobalKey(e: KeyboardEvent) {
@@ -139,8 +172,14 @@ function handleGlobalKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', handleGlobalKey))
 onUnmounted(() => window.removeEventListener('keydown', handleGlobalKey))
 
-// 已归档视图上,新建按钮要弱化(避免误建)。toolbar 仍然显示但 toast 提示。
 const canCreateHere = computed(() => knowledgeStore.kbArchivedFilter !== 'archived')
+
+function onArchiveFilterChange(v: string | number) {
+  void knowledgeStore.setArchivedFilter(
+    v as 'active' | 'archived' | 'all',
+    workspaceStore.currentWorkspace?.id ?? null
+  )
+}
 </script>
 
 <template>
@@ -148,134 +187,218 @@ const canCreateHere = computed(() => knowledgeStore.kbArchivedFilter !== 'archiv
     <!-- Top bar -->
     <div class="kb-header">
       <div class="title-area">
-        <h2>知识库</h2>
+        <h2 class="kb-title">
+          知识库
+        </h2>
         <p class="subtitle">
           {{ knowledgeStore.knowledgeBases.length }} 个知识库 ·
           {{ knowledgeStore.kbStats.docCount }} 个文档
         </p>
       </div>
       <div class="header-actions">
-        <button class="sage-btn-primary" :disabled="!canCreateHere"
-                :title="canCreateHere ? '' : '归档视图下不可新建'"
-                @click="openCreateModal">+ 新建知识库</button>
+        <Button
+          variant="primary"
+          size="md"
+          :disabled="!canCreateHere"
+          :title="canCreateHere ? '' : '归档视图下不可新建'"
+          @click="openCreateModal"
+        >
+          + 新建知识库
+        </Button>
       </div>
     </div>
 
     <!-- Workspace selector -->
-    <div v-if="workspaceStore.workspaces.length > 0" class="workspace-bar">
+    <div
+      v-if="workspaceStore.workspaces.length > 0"
+      class="workspace-bar"
+    >
       <label class="ws-label">工作空间</label>
-      <select
-        class="ws-select"
-        :value="workspaceStore.currentWorkspace?.id || ''"
-        @change="(e: any) => switchWorkspace(e.target.value)"
+      <Select
+        :model-value="workspaceStore.currentWorkspace?.id || ''"
+        :options="WS_OPTIONS"
+        @update:model-value="(v) => switchWorkspace(String(v))"
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        title="新建工作空间"
+        aria-label="新建工作空间"
+        @click="newWorkspace"
       >
-        <option v-for="ws in workspaceStore.workspaces" :key="ws.id" :value="ws.id">
-          {{ ws.name }} ({{ ws.role }})
-        </option>
-      </select>
-      <button class="ws-add" @click="newWorkspace" title="新建工作空间">+</button>
+        +
+      </Button>
     </div>
 
-    <!-- StatsStrip — Phase 1 #1 新增,基于 kbStats 聚合 -->
+    <!-- Stats strip -->
     <div class="stats-strip">
       <div class="stat-cell">
-        <div class="stat-num">{{ knowledgeStore.kbStats.kbCount }}</div>
-        <div class="stat-label">知识库</div>
+        <div class="stat-num numeric">
+          {{ knowledgeStore.kbStats.kbCount }}
+        </div>
+        <div class="stat-label">
+          知识库
+        </div>
       </div>
       <div class="stat-cell">
-        <div class="stat-num">{{ knowledgeStore.kbStats.docCount }}</div>
-        <div class="stat-label">文档</div>
+        <div class="stat-num numeric">
+          {{ knowledgeStore.kbStats.docCount }}
+        </div>
+        <div class="stat-label">
+          文档
+        </div>
       </div>
-      <div class="stat-cell" :class="{ warn: knowledgeStore.kbStats.processingCount > 0 }">
-        <div class="stat-num">{{ knowledgeStore.kbStats.processingCount }}</div>
-        <div class="stat-label">处理中</div>
+      <div
+        class="stat-cell"
+        :class="{ warn: knowledgeStore.kbStats.processingCount > 0 }"
+      >
+        <div class="stat-num numeric">
+          {{ knowledgeStore.kbStats.processingCount }}
+        </div>
+        <div class="stat-label">
+          处理中
+        </div>
       </div>
-      <div class="stat-cell" :class="{ err: knowledgeStore.kbStats.failedCount > 0 }">
-        <div class="stat-num">{{ knowledgeStore.kbStats.failedCount }}</div>
-        <div class="stat-label">失败</div>
+      <div
+        class="stat-cell"
+        :class="{ err: knowledgeStore.kbStats.failedCount > 0 }"
+      >
+        <div class="stat-num numeric">
+          {{ knowledgeStore.kbStats.failedCount }}
+        </div>
+        <div class="stat-label">
+          失败
+        </div>
       </div>
       <div class="stat-cell">
-        <div class="stat-num">{{ humanBytes(knowledgeStore.kbStats.totalSizeBytes) }}</div>
-        <div class="stat-label">总大小</div>
+        <div class="stat-num numeric">
+          {{ humanBytes(knowledgeStore.kbStats.totalSizeBytes) }}
+        </div>
+        <div class="stat-label">
+          总大小
+        </div>
       </div>
     </div>
 
-    <!-- FilterRow:搜索 + 归档 + 视图切换 + 排序 -->
+    <!-- Filter row -->
     <div class="filter-row">
       <div class="search-bar">
-        <span class="search-icon">🔍</span>
+        <span
+          class="search-icon"
+          aria-hidden="true"
+        >🔍</span>
         <input
           ref="searchInput"
           v-model="knowledgeStore.kbSearchQuery"
           type="search"
           placeholder="搜索知识库名称…"
           class="search-input"
-        />
-        <span v-if="knowledgeStore.kbSearchQuery" class="search-clear"
-              @click="knowledgeStore.kbSearchQuery = ''">×</span>
+          aria-label="搜索知识库"
+        >
+        <button
+          v-if="knowledgeStore.kbSearchQuery"
+          type="button"
+          class="search-clear"
+          aria-label="清空搜索"
+          @click="knowledgeStore.kbSearchQuery = ''"
+        >
+          ×
+        </button>
       </div>
 
       <div class="filter-group">
         <label class="filter-label">归档</label>
-        <select
-          :value="knowledgeStore.kbArchivedFilter"
-          @change="(e: any) => knowledgeStore.setArchivedFilter(e.target.value, workspaceStore.currentWorkspace?.id ?? null)"
-          class="filter-select"
-        >
-          <option value="active">活跃</option>
-          <option value="archived">已归档</option>
-          <option value="all">全部</option>
-        </select>
+        <Select
+          :model-value="knowledgeStore.kbArchivedFilter"
+          :options="ARCHIVE_OPTIONS"
+          size="sm"
+          @update:model-value="onArchiveFilterChange"
+        />
       </div>
 
       <div class="filter-group">
         <label class="filter-label">排序</label>
-        <select v-model="knowledgeStore.kbSortBy" class="filter-select">
-          <option value="updated">最近更新</option>
-          <option value="name">名称</option>
-          <option value="docs">文档数</option>
-        </select>
+        <Select
+          v-model="knowledgeStore.kbSortBy"
+          :options="SORT_OPTIONS"
+          size="sm"
+        />
       </div>
 
-      <div class="view-toggle" role="group" aria-label="视图切换">
-        <button
-          class="vt-btn"
-          :class="{ active: knowledgeStore.kbViewMode === 'cards' }"
+      <div
+        class="view-toggle"
+        role="group"
+        aria-label="视图切换"
+      >
+        <Button
+          variant="secondary"
+          size="sm"
           :aria-pressed="knowledgeStore.kbViewMode === 'cards'"
-          @click="knowledgeStore.setViewMode('cards')"
+          :class="{ 'is-active': knowledgeStore.kbViewMode === 'cards' }"
           title="卡片视图"
-        >▦</button>
-        <button
-          class="vt-btn"
-          :class="{ active: knowledgeStore.kbViewMode === 'table' }"
+          aria-label="卡片视图"
+          @click="knowledgeStore.setViewMode('cards')"
+        >
+          ▦
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           :aria-pressed="knowledgeStore.kbViewMode === 'table'"
-          @click="knowledgeStore.setViewMode('table')"
+          :class="{ 'is-active': knowledgeStore.kbViewMode === 'table' }"
           title="表格视图"
-        >☰</button>
+          aria-label="表格视图"
+          @click="knowledgeStore.setViewMode('table')"
+        >
+          ☰
+        </Button>
       </div>
     </div>
 
-    <!-- Empty state -->
-    <div v-if="knowledgeStore.knowledgeBases.length === 0 && !knowledgeStore.isLoading" class="empty">
-      <div class="empty-icon">📚</div>
-      <h3>还没有知识库</h3>
-      <p>创建第一个知识库,开始向量化你的文档</p>
-      <button class="sage-btn-primary" @click="openCreateModal">+ 新建知识库</button>
-    </div>
+    <!-- Empty states -->
+    <EmptyState
+      v-if="knowledgeStore.knowledgeBases.length === 0 && !knowledgeStore.isLoading"
+      title="还没有知识库"
+      description="创建第一个知识库,开始向量化你的文档"
+    >
+      <template #icon>
+        <span
+          class="kb-view__empty-icon"
+          aria-hidden="true"
+        >📚</span>
+      </template>
+      <Button
+        variant="primary"
+        size="md"
+        @click="openCreateModal"
+      >
+        + 新建知识库
+      </Button>
+    </EmptyState>
 
-    <div v-else-if="knowledgeStore.filteredKnowledgeBases.length === 0" class="empty">
-      <div class="empty-icon">🔍</div>
-      <p v-if="knowledgeStore.kbSearchQuery">
-        没有匹配「{{ knowledgeStore.kbSearchQuery }}」的知识库
-      </p>
-      <p v-else-if="knowledgeStore.kbArchivedFilter === 'archived'">
-        当前工作空间没有已归档的知识库
-      </p>
-      <p v-else>当前筛选下没有知识库</p>
-    </div>
+    <EmptyState
+      v-else-if="knowledgeStore.filteredKnowledgeBases.length === 0"
+      :title="
+        knowledgeStore.kbSearchQuery
+          ? `没有匹配「${knowledgeStore.kbSearchQuery}」的知识库`
+          : knowledgeStore.kbArchivedFilter === 'archived'
+            ? '当前工作空间没有已归档的知识库'
+            : '当前筛选下没有知识库'
+      "
+    >
+      <template #icon>
+        <span
+          class="kb-view__empty-icon"
+          aria-hidden="true"
+        >🔍</span>
+      </template>
+    </EmptyState>
 
-    <!-- Cards / Table 切换 -->
-    <div v-else-if="knowledgeStore.kbViewMode === 'cards'" class="kb-grid">
+    <!-- Cards / Table toggle -->
+    <div
+      v-else-if="knowledgeStore.kbViewMode === 'cards'"
+      class="kb-grid"
+    >
       <KBCard
         v-for="kb in knowledgeStore.filteredKnowledgeBases"
         :key="kb.id"
@@ -305,59 +428,42 @@ const canCreateHere = computed(() => knowledgeStore.kbArchivedFilter !== 'archiv
   display: flex; justify-content: space-between; align-items: flex-end;
   margin-bottom: var(--space-xl);
 }
-.title-area h2 { margin: 0; font-size: var(--text-2xl); }
-.subtitle { margin: 4px 0 0; font-size: var(--text-sm); color: var(--sage-text-tertiary); }
+.title-area { }
+.kb-title { margin: 0; font-family: var(--font-display); font-size: var(--text-2xl); color: var(--color-text-heading); }
+.subtitle { margin: 4px 0 0; font-size: var(--text-sm); color: var(--color-text-tertiary); }
 .header-actions { display: flex; gap: var(--space-sm); }
-
-.sage-btn-primary {
-  padding: var(--space-sm) var(--space-lg);
-  background: var(--sage-accent); color: white;
-  border: none; border-radius: var(--radius-md);
-  font-size: var(--text-sm); cursor: pointer;
-  &:hover:not(:disabled) { background: var(--sage-accent-light); }
-  &:disabled { opacity: 0.5; cursor: not-allowed; }
-}
 
 .workspace-bar {
   display: flex; align-items: center; gap: var(--space-sm);
   padding: var(--space-sm) var(--space-md);
-  background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   margin-bottom: var(--space-md);
 }
-.ws-label { font-size: var(--text-xs); color: var(--sage-text-tertiary); }
-.ws-select {
-  flex: 1; background: transparent;
-  border: none; color: var(--sage-text-primary);
-  font-size: var(--text-sm); outline: none; cursor: pointer;
-}
-.ws-add {
-  width: 24px; height: 24px; border-radius: var(--radius-sm);
-  background: var(--sage-surface-active); color: var(--sage-text-secondary);
-  border: none; cursor: pointer;
-  &:hover { background: var(--sage-accent); color: white; }
-}
+.ws-label { font-size: var(--text-xs); color: var(--color-text-tertiary); white-space: nowrap; }
 
 /* StatsStrip */
 .stats-strip {
   display: grid; grid-template-columns: repeat(5, 1fr);
   gap: var(--space-md);
   padding: var(--space-md);
-  background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   margin-bottom: var(--space-md);
 }
 .stat-cell { text-align: center; padding: var(--space-sm) 0; }
 .stat-num {
-  font-size: var(--text-2xl); font-weight: var(--font-bold);
-  color: var(--sage-accent-light);
-  font-variant-numeric: tabular-nums; line-height: 1.1;
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: var(--font-bold);
+  color: var(--color-accent);
+  line-height: var(--lh-tight);
 }
-.stat-label { font-size: var(--text-xs); color: var(--sage-text-tertiary); margin-top: 4px; }
-.stat-cell.warn .stat-num { color: #f59e0b; }
-.stat-cell.err .stat-num { color: var(--sage-error); }
+.stat-cell.warn .stat-num { color: var(--color-status-warning-fg); }
+.stat-cell.err .stat-num { color: var(--color-status-error-fg); }
+.stat-label { font-size: var(--text-xs); color: var(--color-text-tertiary); margin-top: 4px; }
 
 /* FilterRow */
 .filter-row {
@@ -368,58 +474,47 @@ const canCreateHere = computed(() => knowledgeStore.kbArchivedFilter !== 'archiv
 .search-bar {
   display: flex; align-items: center; gap: var(--space-sm);
   flex: 1; min-width: 200px;
-  padding: var(--space-sm) var(--space-md);
-  background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active);
+  padding: 0 var(--space-md);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
-  &:focus-within { border-color: var(--sage-accent); }
+  height: 36px;
+  &:focus-within { border-color: var(--color-border-focus); }
 }
-.search-icon { color: var(--sage-text-tertiary); }
+.search-icon { color: var(--color-text-tertiary); }
 .search-input {
   flex: 1; background: transparent; border: none; outline: none;
-  color: var(--sage-text-primary); font-size: var(--text-sm);
-  &::placeholder { color: var(--sage-text-muted); }
+  color: var(--color-text-primary); font-size: var(--text-sm);
+  font-family: inherit;
+  &::placeholder { color: var(--color-text-muted); }
 }
 .search-clear {
-  color: var(--sage-text-tertiary); cursor: pointer;
-  padding: 0 6px; font-size: 18px;
-  &:hover { color: var(--sage-error); }
+  appearance: none; background: transparent; border: none;
+  color: var(--color-text-tertiary); cursor: pointer;
+  font-size: 18px; padding: 0 4px; line-height: 1;
+  &:hover { color: var(--color-status-error-fg); }
 }
 .filter-group { display: flex; align-items: center; gap: 6px; }
-.filter-label { font-size: var(--text-xs); color: var(--sage-text-tertiary); }
-.filter-select {
-  background: var(--sage-surface-hover);
-  border: 1px solid var(--sage-surface-active);
-  color: var(--sage-text-primary);
-  font-size: var(--text-xs);
-  padding: 4px 8px; border-radius: var(--radius-sm); outline: none; cursor: pointer;
-}
+.filter-label { font-size: var(--text-xs); color: var(--color-text-tertiary); white-space: nowrap; }
 
 .view-toggle {
   display: inline-flex; gap: 2px;
-  background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
   padding: 2px;
-}
-.vt-btn {
-  background: transparent; border: none;
-  padding: 4px 10px; border-radius: var(--radius-sm);
-  color: var(--sage-text-tertiary); cursor: pointer; font-size: 14px;
-  &:hover { color: var(--sage-text-primary); }
-  &.active { background: var(--sage-accent); color: white; }
+  :deep(.sage-button.is-active) {
+    background: var(--color-accent-subtle);
+    color: var(--color-accent);
+    border-color: var(--color-accent-200);
+  }
 }
 
-.empty {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: var(--space-3xl);
-  color: var(--sage-text-tertiary);
-  text-align: center;
-  h3 { color: var(--sage-text-secondary); margin: var(--space-md) 0 var(--space-xs); font-weight: var(--font-medium); }
-  p { margin-bottom: var(--space-md); font-size: var(--text-sm); }
-  button { margin-top: var(--space-sm); }
+.kb-view__empty-icon {
+  font-size: 48px;
+  opacity: 0.7;
+  display: inline-block;
 }
-.empty-icon { font-size: 48px; opacity: 0.7; }
 
 .kb-grid {
   display: grid;

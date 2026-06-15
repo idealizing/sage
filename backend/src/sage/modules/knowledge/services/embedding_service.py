@@ -1,8 +1,11 @@
 """Embedding service for document vectors"""
 import json
+import logging
 from typing import List, Dict, Any
 import httpx
 from sage.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 class EmbeddingService:
@@ -77,7 +80,7 @@ class EmbeddingService:
                 return result
 
             except Exception as e:
-                print(f"Embedding API error: {e}")
+                logger.error("Embedding API error: %s", e)
                 # Return zero vectors on error
                 return [[0.0] * self.dimensions for _ in texts]
 

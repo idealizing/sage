@@ -8,12 +8,32 @@
  *   3. 权限   — edit name/description/knowledge_scope/status
  *
  * Plus the failed-key banner (P0 #3) when ?failed_key=1.
+ *
+ * Phase 6 改造:
+ *  - inject<any>('toast'|'modal') → useToast / useModal
+ *  - 自实现 .agent-detail__tab → Tabs 原语
+ *  - 3 处 .btn { .btn--primary, .btn--ghost, .btn--danger-sm } → Button / IconButton
+ *  - 1 处 .field 块 → Input / Textarea 自带 label
+ *  - 1 处 .radio-group / .radio-option → RadioGroup
+ *  - 1 处 .kb-picker → 共享 KbPicker
+ *  - 1 处 .agent-detail__warn / .agent-detail__failed-banner → Alert
+ *  - 1 处 .badge (key status) → StatusPill { kind: 'agent' | 'generic' }
+ *  - keys-table → 简单 token 化(Phase 6 暂不抽到 Table 原语,留待后续)
+ *  - window.prompt → modal.prompt(Modal 已有内置方法,不再侵入式提示)
+ *  - catch (e: any) → catch (e: unknown) + getApiErrorMessage
  */
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAgentsStore } from '@/features/agents/store'
-import { fetchKnowledgeBases } from '@/features/knowledge/api'
+import { fetchKnowledgeBases, type KnowledgeBaseItem } from '@/features/knowledge/api'
 import { useWorkspaceStore } from '@/features/workspace/store'
+import {
+  Button, Input, Textarea, RadioGroup, KbPicker, Alert, Tabs, EmptyState,
+  Spinner, StatusPill,
+} from '@/shared/components'
+import type { TabItem, RadioOption } from '@/shared/components'
+import { useToast, useModal } from '@/shared/composables'
+import { getApiErrorMessage } from '@/shared/utils/error'
 import AgentKeyDialog from '@/features/agents/AgentKeyDialog.vue'
 import CopyButton from '@/features/agents/components/CopyButton.vue'
 import { PLACEHOLDER_TOKEN } from '@/features/agents/config-templates'
@@ -21,25 +41,22 @@ import type { AgentKeyCreateResponse, KnowledgeScope } from '@/features/agents/a
 
 const route = useRoute()
 const router = useRouter()
-const toastRef = inject<any>('toast')
-const modalRef = inject<any>('modal')
+const toast = useToast()
+const modal = useModal()
 
 const store = useAgentsStore()
 const workspace = useWorkspaceStore()
 
-interface KnowledgeBaseItem {
-  id: string
-  workspace_id: string
-  name: string
-  description?: string
-  status: string
-  role: string
-  created_at: string
-}
 const knowledgeBases = ref<KnowledgeBaseItem[]>([])
 
 type Tab = 'overview' | 'keys' | 'permissions'
 const tab = ref<Tab>('overview')
+
+const tabs: TabItem[] = [
+  { value: 'overview', label: '概览' },
+  { value: 'keys', label: '密钥' },
+  { value: 'permissions', label: '权限' },
+]
 
 const agentId = computed(() => route.params.agentId as string)
 const failedKey = computed(() => route.query.failed_key === '1')
@@ -78,16 +95,33 @@ const scopeLabel = computed(() => {
   return names.join('、')
 })
 
+const SCOPE_OPTIONS: RadioOption[] = [
+  {
+    value: 'all',
+    label: '当前及未来全部',
+    description: 'Agent 获得此工作空间所有 KB(含未来新建)的权限。',
+  },
+  {
+    value: 'subset',
+    label: '仅选择的 KB',
+    description: '从下方勾选具体知识库。',
+  },
+]
+
 async function onCreateKey() {
   if (!store.currentAgent) return
-  const name = window.prompt('为这个 Key 起个名字（例如 laptop、ci-runner）', 'laptop')
+  const name = await modal.prompt(
+    '为这个 Key 起个名字(例如 laptop、ci-runner)',
+    '创建 Key',
+    'laptop',
+  )
   if (!name) return
   try {
     const resp = await store.issueKey(store.currentAgent.id, name)
     issuedKey.value = resp
     keyDialogOpen.value = true
-  } catch (e: any) {
-    toastRef?.value?.error(e.detail || e.message || '签发失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '签发失败'))
   }
 }
 
@@ -98,33 +132,33 @@ function onKeyDialogClose() {
 }
 
 async function onRevokeKey(keyId: string, keyName: string) {
-  const ok = await modalRef?.value?.confirm(
-    `吊销后，使用此 Key 的 Agent 将立即断开，且无法恢复。\n\nKey: ${keyName}`,
+  const ok = await modal.confirm(
+    `吊销后,使用此 Key 的 Agent 将立即断开,且无法恢复。\n\nKey: ${keyName}`,
     '吊销 Key',
   )
   if (!ok) return
   try {
     await store.revokeKey(keyId)
-    toastRef?.value?.success('已吊销')
+    toast.success('已吊销')
     reload()
-  } catch (e: any) {
-    toastRef?.value?.error(e.detail || e.message || '吊销失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '吊销失败'))
   }
 }
 
 async function onSuspend() {
   if (!store.currentAgent) return
-  const ok = await modalRef?.value?.confirm(
-    '停用后此 Agent 立即失效（所有 Key 拒绝连接），但数据保留。',
+  const ok = await modal.confirm(
+    '停用后此 Agent 立即失效(所有 Key 拒绝连接),但数据保留。',
     '停用 Agent',
   )
   if (!ok) return
   try {
     await store.updateAgent(store.currentAgent.id, { status: 'suspended' })
-    toastRef?.value?.success('已停用')
+    toast.success('已停用')
     reload()
-  } catch (e: any) {
-    toastRef?.value?.error(e.detail || e.message || '操作失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '操作失败'))
   }
 }
 
@@ -132,10 +166,10 @@ async function onResume() {
   if (!store.currentAgent) return
   try {
     await store.updateAgent(store.currentAgent.id, { status: 'active' })
-    toastRef?.value?.success('已启用')
+    toast.success('已启用')
     reload()
-  } catch (e: any) {
-    toastRef?.value?.error(e.detail || e.message || '操作失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '操作失败'))
   }
 }
 
@@ -154,12 +188,6 @@ watch(() => store.currentAgent, (a) => {
   }
 }, { immediate: true })
 
-function toggleEditKb(id: string) {
-  const idx = editKbIds.value.indexOf(id)
-  if (idx >= 0) editKbIds.value.splice(idx, 1)
-  else editKbIds.value.push(id)
-}
-
 async function onSavePermissions() {
   if (!store.currentAgent) return
   try {
@@ -169,14 +197,13 @@ async function onSavePermissions() {
       knowledge_scope: editScope.value,
       ...(editScope.value === 'subset' ? { allowed_kb_ids: editKbIds.value } : {}),
     })
-    toastRef?.value?.success('已保存')
+    toast.success('已保存')
     reload()
-  } catch (e: any) {
-    toastRef?.value?.error(e.detail || e.message || '保存失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '保存失败'))
   }
 }
 
-const availableKbs = computed(() => knowledgeBases.value.filter(k => k.status !== 'archived'))
 const lastUsedAt = computed(() => {
   if (!store.currentKeys.length) return null
   const times = store.currentKeys.map(k => k.last_used_at).filter(Boolean) as string[]
@@ -186,94 +213,160 @@ const lastUsedAt = computed(() => {
 </script>
 
 <template>
-  <div class="agent-detail" v-if="store.currentAgent">
+  <div
+    v-if="store.currentAgent"
+    class="agent-detail"
+  >
     <!-- P0 #3: failed-key banner -->
-    <div v-if="failedKey" class="agent-detail__failed-banner">
-      ⚠️ Agent 已创建，但 Key 签发失败。请
-      <button class="agent-detail__failed-cta" @click="onCreateKey">立即签发 Key</button>
-    </div>
+    <Alert
+      v-if="failedKey"
+      variant="error"
+    >
+      ⚠️ Agent 已创建,但 Key 签发失败。请
+      <Button
+        variant="ghost"
+        size="sm"
+        @click="onCreateKey"
+      >
+        立即签发 Key
+      </Button>
+    </Alert>
 
     <header class="agent-detail__head">
-      <button class="agent-detail__back" @click="router.push('/agents')">← Agent 列表</button>
+      <Button
+        variant="ghost"
+        size="sm"
+        @click="router.push('/agents')"
+      >
+        ← Agent 列表
+      </Button>
       <div class="agent-detail__title-row">
         <h1>{{ store.currentAgent.name }}</h1>
-        <span
-          class="agent-detail__status"
-          :class="['agent-detail__status--' + store.currentAgent.status]"
-        >
-          {{ store.currentAgent.status === 'active' ? '已启用' : '已停用' }}
-        </span>
+        <StatusPill
+          :status="{
+            kind: 'agent',
+            status: store.currentAgent.status,
+          }"
+        />
       </div>
-      <p v-if="store.currentAgent.description" class="agent-detail__desc">
+      <p
+        v-if="store.currentAgent.description"
+        class="agent-detail__desc"
+      >
         {{ store.currentAgent.description }}
       </p>
       <div class="agent-detail__actions">
-        <button v-if="store.currentAgent.status === 'active'" class="btn btn--ghost" @click="onSuspend">
+        <Button
+          v-if="store.currentAgent.status === 'active'"
+          variant="ghost"
+          @click="onSuspend"
+        >
           停用
-        </button>
-        <button v-else class="btn btn--ghost" @click="onResume">启用</button>
-        <button class="btn btn--primary" @click="onCreateKey">+ 创建新 Key</button>
+        </Button>
+        <Button
+          v-else
+          variant="ghost"
+          @click="onResume"
+        >
+          启用
+        </Button>
+        <Button
+          variant="primary"
+          @click="onCreateKey"
+        >
+          + 创建新 Key
+        </Button>
       </div>
     </header>
 
-    <nav class="agent-detail__tabs">
-      <button
-        v-for="t in (['overview', 'keys', 'permissions'] as Tab[])"
-        :key="t"
-        class="agent-detail__tab"
-        :class="{ 'agent-detail__tab--active': tab === t }"
-        @click="tab = t"
-      >
-        {{ t === 'overview' ? '概览' : t === 'keys' ? '密钥' : '权限' }}
-      </button>
-    </nav>
+    <Tabs
+      v-model="tab"
+      :items="tabs"
+      aria-label="Agent 详情子页"
+    />
 
     <!-- Tab 1: 概览 -->
-    <section v-if="tab === 'overview'" class="agent-detail__panel">
-      <div v-if="!mcpUrlConfigured" class="agent-detail__warn">
-        ⚠️ MCP 公共地址未配置；展示的 URL 可能无法直接连接（仅供本地/演示）。
-      </div>
+    <section
+      v-if="tab === 'overview'"
+      class="agent-detail__panel"
+    >
+      <Alert
+        v-if="!mcpUrlConfigured"
+        variant="warning"
+      >
+        MCP 公共地址未配置;展示的 URL 可能无法直接连接(仅供本地/演示)。
+      </Alert>
 
       <div class="overview-grid">
         <div class="overview-cell">
-          <div class="overview-label">MCP 端点</div>
+          <div class="overview-label">
+            MCP 端点
+          </div>
           <div class="overview-value">
             <code class="overview-code">{{ mcpUrl || '加载中…' }}</code>
-            <CopyButton v-if="mcpUrl" :text="mcpUrl" label="复制" size="sm" />
+            <CopyButton
+              v-if="mcpUrl"
+              :text="mcpUrl"
+              label="复制"
+              size="sm"
+            />
           </div>
         </div>
         <div class="overview-cell">
-          <div class="overview-label">工作空间</div>
-          <div class="overview-value">{{ workspace.currentWorkspace?.name || '-' }}</div>
+          <div class="overview-label">
+            工作空间
+          </div>
+          <div class="overview-value">
+            {{ workspace.currentWorkspace?.name || '-' }}
+          </div>
         </div>
         <div class="overview-cell overview-cell--wide">
-          <div class="overview-label">知识库范围</div>
-          <div class="overview-value">{{ scopeLabel }}</div>
+          <div class="overview-label">
+            知识库范围
+          </div>
+          <div class="overview-value">
+            {{ scopeLabel }}
+          </div>
         </div>
         <div class="overview-cell">
-          <div class="overview-label">最近活动</div>
+          <div class="overview-label">
+            最近活动
+          </div>
           <div class="overview-value">
             {{ lastUsedAt ? new Date(lastUsedAt).toLocaleString('zh-CN') : '从未使用' }}
           </div>
         </div>
       </div>
 
-      <div class="overview-memory-note">
-        ℹ️ 记忆访问说明：该 Agent 与 owner 共享个人记忆命名空间。Agent 写入的记忆对 owner 可见，反之亦然。
-      </div>
+      <Alert variant="info">
+        记忆访问说明:该 Agent 与 owner 共享个人记忆命名空间。Agent 写入的记忆对 owner 可见,反之亦然。
+      </Alert>
     </section>
 
     <!-- Tab 2: 密钥 -->
-    <section v-else-if="tab === 'keys'" class="agent-detail__panel">
+    <section
+      v-else-if="tab === 'keys'"
+      class="agent-detail__panel"
+    >
       <div class="keys-header">
         <h3>API Keys</h3>
-        <button class="btn btn--primary" @click="onCreateKey">+ 创建 Key</button>
+        <Button
+          variant="primary"
+          size="sm"
+          @click="onCreateKey"
+        >
+          + 创建 Key
+        </Button>
       </div>
 
-      <div v-if="store.currentKeys.length === 0" class="keys-empty">
-        还没有 Key。点"创建 Key"签发第一个。
-      </div>
-      <table v-else class="keys-table">
+      <EmptyState
+        v-if="store.currentKeys.length === 0"
+        title="还没有 Key。点&quot;创建 Key&quot;签发第一个。"
+      />
+      <table
+        v-else
+        class="keys-table"
+      >
         <thead>
           <tr>
             <th>名称</th>
@@ -281,83 +374,95 @@ const lastUsedAt = computed(() => {
             <th>状态</th>
             <th>最近使用</th>
             <th>创建</th>
-            <th></th>
+            <th />
           </tr>
         </thead>
         <tbody>
-          <tr v-for="k in store.currentKeys" :key="k.id">
+          <tr
+            v-for="k in store.currentKeys"
+            :key="k.id"
+          >
             <td>{{ k.name }}</td>
             <td><code>{{ k.key_prefix }}…</code></td>
             <td>
-              <span v-if="k.revoked_at" class="badge badge--revoked">已吊销</span>
-              <span v-else class="badge badge--active">有效</span>
+              <StatusPill
+                v-if="k.revoked_at"
+                :status="{ kind: 'agent', status: 'revoked' }"
+              />
+              <StatusPill
+                v-else
+                :status="{ kind: 'generic', status: 'active' }"
+              />
             </td>
             <td>{{ k.last_used_at ? new Date(k.last_used_at).toLocaleString('zh-CN') : '从未使用' }}</td>
             <td>{{ new Date(k.created_at).toLocaleDateString('zh-CN') }}</td>
             <td>
-              <button
+              <Button
                 v-if="!k.revoked_at"
-                class="btn btn--danger-sm"
+                variant="danger-ghost"
+                size="sm"
                 @click="onRevokeKey(k.id, k.name)"
-              >吊销</button>
+              >
+                吊销
+              </Button>
             </td>
           </tr>
         </tbody>
       </table>
 
-      <div class="keys-foot">
-        💡 复制完整连接配置（含 Key）请到<strong>创建 Key 弹窗</strong>，那里会显示 plaintext 并可直接复制。
-        详情页不展示完整 Key，只能复制不含 Key 的配置模板（含 <code>{{ PLACEHOLDER_TOKEN }}</code> 占位符）作为参考。
-      </div>
+      <Alert variant="info">
+        复制完整连接配置(含 Key)请到<strong>创建 Key 弹窗</strong>,那里会显示 plaintext 并可直接复制。
+        详情页不展示完整 Key,只能复制不含 Key 的配置模板(含 <code>{{ PLACEHOLDER_TOKEN }}</code> 占位符)作为参考。
+      </Alert>
     </section>
 
     <!-- Tab 3: 权限 -->
-    <section v-else class="agent-detail__panel">
+    <section
+      v-else
+      class="agent-detail__panel"
+    >
       <div class="perm-form">
-        <label class="field">
-          <span class="field__label">名称</span>
-          <input v-model="editName" class="field__input" maxlength="120" />
+        <label class="agent-detail__field">
+          <span class="agent-detail__field-label">名称</span>
+          <Input
+            v-model="editName"
+            :maxlength="120"
+          />
         </label>
-        <label class="field">
-          <span class="field__label">描述</span>
-          <textarea v-model="editDescription" class="field__input" rows="2" maxlength="2000" />
+        <label class="agent-detail__field">
+          <span class="agent-detail__field-label">描述</span>
+          <Textarea
+            v-model="editDescription"
+            :rows="2"
+            :maxlength="2000"
+          />
         </label>
 
-        <div class="field">
-          <span class="field__label">知识库范围</span>
-          <div class="radio-group">
-            <label class="radio-option">
-              <input type="radio" v-model="editScope" value="all" />
-              <div>
-                <div class="radio-option__title">当前及未来全部</div>
-                <div class="radio-option__desc">Agent 获得此工作空间所有 KB（含未来新建）的权限。</div>
-              </div>
-            </label>
-            <label class="radio-option">
-              <input type="radio" v-model="editScope" value="subset" />
-              <div>
-                <div class="radio-option__title">仅选择的 KB</div>
-                <div class="radio-option__desc">从下方勾选具体知识库。</div>
-              </div>
-            </label>
-          </div>
-          <div v-if="editScope === 'subset'" class="kb-picker">
-            <div v-if="availableKbs.length === 0" class="kb-picker__empty">
-              当前工作空间没有可选知识库。
-            </div>
-            <label v-for="kb in availableKbs" :key="kb.id" class="kb-picker__item">
-              <input
-                type="checkbox"
-                :checked="editKbIds.includes(kb.id)"
-                @change="toggleEditKb(kb.id)"
-              />
-              <span>{{ kb.name }}</span>
-            </label>
+        <div class="agent-detail__field">
+          <span class="agent-detail__field-label">知识库范围</span>
+          <RadioGroup
+            v-model="editScope"
+            :options="SCOPE_OPTIONS"
+            orientation="stack"
+          />
+          <div
+            v-if="editScope === 'subset'"
+            class="agent-detail__kb-section"
+          >
+            <KbPicker
+              v-model="editKbIds"
+              :kbs="knowledgeBases"
+            />
           </div>
         </div>
 
         <div class="perm-form__actions">
-          <button class="btn btn--primary" @click="onSavePermissions">保存</button>
+          <Button
+            variant="primary"
+            @click="onSavePermissions"
+          >
+            保存
+          </Button>
         </div>
       </div>
     </section>
@@ -372,11 +477,30 @@ const lastUsedAt = computed(() => {
     />
   </div>
 
-  <div v-else-if="store.isLoadingAgent" class="agent-detail__loading">加载中…</div>
-  <div v-else class="agent-detail__not-found">
-    <h2>未找到 Agent</h2>
-    <button class="btn btn--primary" @click="router.push('/agents')">返回列表</button>
+  <div
+    v-else-if="store.isLoadingAgent"
+    class="agent-detail__loading"
+  >
+    <Spinner label="加载 Agent" />
   </div>
+  <EmptyState
+    v-else
+    title="未找到 Agent"
+    description="可能链接已失效,或该 Agent 已被删除。"
+  >
+    <template #icon>
+      <span
+        class="agent-detail__notfound-icon"
+        aria-hidden="true"
+      >🔍</span>
+    </template>
+    <Button
+      variant="primary"
+      @click="router.push('/agents')"
+    >
+      返回列表
+    </Button>
+  </EmptyState>
 </template>
 
 <style lang="scss" scoped>
@@ -384,98 +508,77 @@ const lastUsedAt = computed(() => {
   max-width: 960px;
   margin: 0 auto;
 
-  &__failed-banner {
-    background: rgba(239, 68, 68, 0.15);
-    border-left: 3px solid var(--sage-error);
-    color: var(--sage-error);
-    padding: var(--space-md);
-    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  &__head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-sm);
     margin-bottom: var(--space-lg);
-  }
-  &__failed-cta {
-    background: transparent;
-    border: 1px solid var(--sage-error);
-    color: var(--sage-error);
-    padding: 2px var(--space-sm);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    margin-left: var(--space-sm);
   }
 
-  &__head {
-    margin-bottom: var(--space-lg);
-  }
-  &__back {
-    background: transparent;
-    border: none;
-    color: var(--sage-text-secondary);
-    cursor: pointer;
-    font-size: var(--text-sm);
-    margin-bottom: var(--space-sm);
-    padding: 0;
-    &:hover { color: var(--sage-text-primary); }
-  }
   &__title-row {
     display: flex;
     align-items: center;
     gap: var(--space-md);
-    margin-bottom: var(--space-sm);
-    h1 { font-size: var(--text-2xl); margin: 0; }
+    margin-top: var(--space-xs);
   }
-  &__status {
-    padding: 2px var(--space-sm);
-    border-radius: var(--radius-full);
-    font-size: var(--text-xs);
-    &--active { background: rgba(16, 185, 129, 0.15); color: var(--sage-success); }
-    &--suspended { background: rgba(160, 160, 176, 0.15); color: var(--sage-text-tertiary); }
+
+  &__title-row h1 {
+    font-size: var(--text-2xl);
+    margin: 0;
+    font-family: var(--font-display);
+    color: var(--color-text-heading);
   }
+
   &__desc {
-    color: var(--sage-text-secondary);
-    margin-bottom: var(--space-md);
+    color: var(--color-text-tertiary);
+    font-size: var(--text-sm);
+    margin: 0;
   }
+
   &__actions {
     display: flex;
     gap: var(--space-sm);
-  }
-
-  &__tabs {
-    display: flex;
-    gap: var(--space-xs);
-    border-bottom: 1px solid var(--sage-surface-active);
-    margin-bottom: var(--space-lg);
-  }
-  &__tab {
-    padding: var(--space-sm) var(--space-lg);
-    border: none;
-    background: transparent;
-    color: var(--sage-text-secondary);
-    cursor: pointer;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    &--active { color: var(--sage-text-primary); border-bottom-color: var(--sage-accent); }
+    margin-top: var(--space-sm);
   }
 
   &__panel {
-    background: var(--sage-surface);
-    border: 1px solid var(--sage-surface-active);
+    background: var(--color-bg-surface);
+    border: 1px solid var(--color-border-default);
     border-radius: var(--radius-lg);
     padding: var(--space-xl);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
   }
 
-  &__warn {
-    background: rgba(245, 158, 11, 0.1);
-    border-left: 3px solid var(--sage-warning);
-    padding: var(--space-sm) var(--space-md);
-    color: var(--sage-warning);
-    font-size: var(--text-sm);
-    margin-bottom: var(--space-lg);
-    border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  }
-
-  &__loading, &__not-found {
+  &__loading {
     text-align: center;
     padding: var(--space-3xl);
-    color: var(--sage-text-secondary);
+    color: var(--color-text-tertiary);
+  }
+
+  &__notfound-icon {
+    font-size: 48px;
+    display: inline-block;
+    opacity: 0.7;
+  }
+
+  &__field {
+    display: block;
+    margin-bottom: var(--space-lg);
+  }
+
+  &__field-label {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: var(--text-sm);
+    font-weight: var(--font-medium);
+    margin-bottom: var(--space-xs);
+  }
+
+  &__kb-section {
+    margin-top: var(--space-md);
   }
 }
 
@@ -483,45 +586,43 @@ const lastUsedAt = computed(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--space-md);
-  margin-bottom: var(--space-lg);
 }
+
 .overview-cell {
-  background: var(--sage-bg);
+  background: var(--color-bg-elevated);
   padding: var(--space-md);
   border-radius: var(--radius-md);
-  border: 1px solid var(--sage-surface-active);
-  &--wide { grid-column: 1 / -1; }
+  border: 1px solid var(--color-border-default);
+
+  &--wide {
+    grid-column: 1 / -1;
+  }
 }
+
 .overview-label {
-  color: var(--sage-text-tertiary);
+  color: var(--color-text-tertiary);
   font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.05em;
   margin-bottom: var(--space-xs);
 }
+
 .overview-value {
-  color: var(--sage-text-primary);
+  color: var(--color-text-primary);
   font-size: var(--text-base);
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   word-break: break-all;
 }
+
 .overview-code {
   font-family: var(--font-mono);
-  background: var(--sage-surface);
+  background: var(--color-bg-surface);
   padding: 2px var(--space-sm);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   flex: 1;
-}
-.overview-memory-note {
-  background: var(--sage-bg);
-  border: 1px solid var(--sage-surface-active);
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-md);
-  color: var(--sage-text-tertiary);
-  font-size: var(--text-sm);
 }
 
 .keys-header {
@@ -529,124 +630,36 @@ const lastUsedAt = computed(() => {
   justify-content: space-between;
   align-items: center;
   margin-bottom: var(--space-md);
-  h3 { font-size: var(--text-lg); margin: 0; }
+
+  h3 {
+    font-size: var(--text-lg);
+    margin: 0;
+  }
 }
-.keys-empty {
-  text-align: center;
-  padding: var(--space-xl);
-  color: var(--sage-text-tertiary);
-}
+
 .keys-table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
+
   th, td {
     padding: var(--space-sm) var(--space-md);
     text-align: left;
-    border-bottom: 1px solid var(--sage-surface-active);
+    border-bottom: 1px solid var(--color-hairline);
   }
+
   th {
-    color: var(--sage-text-tertiary);
-    font-weight: 500;
+    color: var(--color-text-tertiary);
+    font-weight: var(--font-medium);
     font-size: var(--text-xs);
     text-transform: uppercase;
   }
 }
-.keys-foot {
-  margin-top: var(--space-md);
-  color: var(--sage-text-tertiary);
-  font-size: var(--text-sm);
-  code { font-size: var(--text-xs); color: var(--sage-text-secondary); }
-}
 
-.badge {
-  display: inline-block;
-  padding: 2px var(--space-sm);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  &--active { background: rgba(16, 185, 129, 0.15); color: var(--sage-success); }
-  &--revoked { background: rgba(160, 160, 176, 0.15); color: var(--sage-text-tertiary); }
-}
-
-.field {
-  display: block;
-  margin-bottom: var(--space-lg);
-  &__label { display: block; color: var(--sage-text-secondary); font-size: var(--text-sm); margin-bottom: var(--space-xs); }
-  &__input {
-    width: 100%;
-    padding: var(--space-sm) var(--space-md);
-    background: var(--sage-bg);
-    color: var(--sage-text-primary);
-    border: 1px solid var(--sage-surface-active);
-    border-radius: var(--radius-md);
-    font-family: inherit;
-    font-size: var(--text-base);
-    &:focus { outline: none; border-color: var(--sage-accent); }
-  }
-  textarea.field__input { resize: vertical; min-height: 60px; }
-}
-
-.radio-group { margin-bottom: var(--space-md); }
-.radio-option {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-md);
-  padding: var(--space-md);
-  border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-md);
-  margin-bottom: var(--space-sm);
-  cursor: pointer;
-  &:has(input:checked) {
-    border-color: var(--sage-accent);
-    background: var(--sage-bg);
-  }
-  &__title { font-weight: 600; margin-bottom: var(--space-xs); }
-  &__desc { color: var(--sage-text-secondary); font-size: var(--text-sm); }
-}
-
-.kb-picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  padding: var(--space-md);
-  background: var(--sage-bg);
-  border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-md);
-  max-height: 240px;
-  overflow-y: auto;
-  &__item { display: flex; align-items: center; gap: var(--space-sm); cursor: pointer; }
-  &__empty { color: var(--sage-text-tertiary); text-align: center; padding: var(--space-md); }
-}
-
-.perm-form__actions { display: flex; justify-content: flex-end; }
-
-.btn {
-  padding: var(--space-sm) var(--space-xl);
-  border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
-  cursor: pointer;
-  background: transparent;
-  color: var(--sage-text-primary);
-
-  &--primary {
-    background: var(--sage-accent);
-    color: white;
-    border-color: var(--sage-accent);
-    &:hover { background: var(--sage-accent-light); }
-  }
-  &--ghost {
-    border-color: var(--sage-surface-active);
-    color: var(--sage-text-secondary);
-    &:hover { color: var(--sage-text-primary); }
-  }
-  &--danger-sm {
-    padding: 2px var(--space-sm);
-    font-size: var(--text-xs);
-    background: transparent;
-    border-color: var(--sage-error);
-    color: var(--sage-error);
-    &:hover { background: var(--sage-error); color: white; }
+.perm-form {
+  &__actions {
+    display: flex;
+    justify-content: flex-end;
   }
 }
 </style>

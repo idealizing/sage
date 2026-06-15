@@ -73,6 +73,19 @@ const routes: RouteRecordRaw[] = [
     name: 'login',
     component: () => import('@/features/auth/LoginView.vue')
   },
+  ...(import.meta.env.DEV
+    ? [
+        {
+          // Phase 1.4: 内部设计系统预览页,只在 dev 环境注册。生产构建
+          // 整个 route object 不进数组,Vite 直接 dead-code-eliminate。
+          // router guard 二次保险:生产环境命中 /_design 时 redirect /。
+          path: '/_design',
+          name: 'design-system',
+          component: () => import('@/app/dev/DesignSystem.vue'),
+          meta: { devOnly: true },
+        } as const,
+      ]
+    : []),
   {
     path: '/admin/knowledge-base.html',
     redirect: '/knowledge'

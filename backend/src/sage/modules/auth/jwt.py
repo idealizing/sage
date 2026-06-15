@@ -1,4 +1,5 @@
 """JWT token generation and validation"""
+import logging
 import secrets
 import hashlib
 from datetime import datetime, timedelta
@@ -6,6 +7,8 @@ from typing import Optional, Dict, Any
 
 import jwt
 from sage.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 class JWTConfig:
@@ -17,7 +20,7 @@ class JWTConfig:
     if _secret_key is None or _secret_key == "":
         if settings.debug:
             SECRET_KEY = secrets.token_hex(32)
-            print("⚠️  WARNING: Using random JWT secret (development mode only)")
+            logger.warning("Using random JWT secret (development mode only)")
         else:
             raise ValueError(
                 "JWT_SECRET_KEY environment variable must be set in production. "

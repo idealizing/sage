@@ -1,4 +1,5 @@
 """Security middleware for request validation and protection"""
+import logging
 import time
 import uuid
 from typing import Callable
@@ -7,6 +8,8 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 from sage.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 class SecurityMiddleware(BaseHTTPMiddleware):
@@ -86,12 +89,13 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         start_time = time.time()
 
         # Log request
-        print(f"📥 {request.method} {request.url.path}")
+        logger.info("%s %s", request.method, request.url.path)
 
         response = await call_next(request)
 
         # Log response
         duration = int((time.time() - start_time) * 1000)
-        print(f"📤 {request.method} {request.url.path} - {response.status_code} ({duration}ms)")
+        logger.info("%s %s - %s (%dms)", request.method, request.url.path,
+                     response.status_code, duration)
 
         return response

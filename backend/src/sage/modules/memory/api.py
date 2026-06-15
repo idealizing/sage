@@ -4,6 +4,7 @@
 - 聚类 (HDBSCAN / K-Means)
 - 散点图数据导出
 """
+import logging
 from fastapi import APIRouter, Query, HTTPException, Depends
 from typing import Literal
 from pydantic import BaseModel
@@ -11,6 +12,7 @@ from datetime import datetime
 import numpy as np
 from sage.modules.auth import get_current_user
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/memory-viz", tags=["记忆可视化"])
 
 
@@ -369,7 +371,7 @@ async def _delete_vector(store, memory_key: str):
 
         await conn.close()
     except Exception as e:
-        print(f"删除向量失败: {e}")
+        logger.warning("Failed to delete vector: %s", e)
 
 
 async def _get_vectors(store, memories) -> np.ndarray | None:
@@ -421,7 +423,8 @@ async def _get_vectors(store, memories) -> np.ndarray | None:
                             # 可能是 psycopg 的 Vector 类型
                             key_to_vector[key] = list(embedding)
                     except Exception as e:
-                        print(f"解析向量失败 (key={key}): {e}, embedding type: {type(embedding)}")
+                        logger.warning("Failed to parse vector (key=%s): %s, embedding type: %s",
+                                       key, e, type(embedding))
 
             # 按顺序获取向量
             vectors = [key_to_vector.get(m.key) for m in memories]
@@ -435,7 +438,7 @@ async def _get_vectors(store, memories) -> np.ndarray | None:
         return np.array(vectors, dtype=np.float32)
 
     except Exception as e:
-        print(f"获取向量失败: {e}")
+        logger.warning("Failed to get vectors: %s", e)
         return None
 
 

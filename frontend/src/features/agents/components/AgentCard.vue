@@ -2,19 +2,20 @@
 /**
  * AgentCard — single card on the AgentsView grid.
  *
- * Shows: name, description, status, KB scope (count or "全部"),
- * key counts, last used, and a "管理接入" button → detail page.
+ * Phase 6 改造:
+ *  - <article @click> → <Card interactive>,自带 role=button tabindex=0 + Enter/Space
+ *  - 内联 status 块 → StatusPill { kind: 'agent' } (token-friendly)
+ *  - "管理接入" 自实现按钮 → 卡片整体可点击,footer 改用 Button variant=ghost
+ *
+ * 视觉上保留原 layout,只是把结构换成设计系统原语。
  */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { Card, StatusPill, Button } from '@/shared/components'
 import type { AgentListItem } from '@/features/agents/api'
 
 const props = defineProps<{ agent: AgentListItem }>()
 const router = useRouter()
-
-const statusLabel = computed(() =>
-  props.agent.status === 'active' ? '已启用' : '已停用',
-)
 
 const scopeLabel = computed(() => {
   if (props.agent.allowed_kb_ids === null) return '全部知识库'
@@ -24,7 +25,7 @@ const scopeLabel = computed(() => {
 const lastUsedLabel = computed(() => {
   if (!props.agent.last_used_at) return '从未使用'
   const d = new Date(props.agent.last_used_at)
-  return `最近使用：${d.toLocaleString('zh-CN')}`
+  return `最近使用:${d.toLocaleString('zh-CN')}`
 })
 
 function gotoDetail() {
@@ -33,20 +34,30 @@ function gotoDetail() {
 </script>
 
 <template>
-  <article class="agent-card" @click="gotoDetail">
-    <header class="agent-card__head">
+  <Card
+    interactive
+    padding="md"
+    @click="gotoDetail"
+  >
+    <template #header>
       <div class="agent-card__title-row">
-        <h3 class="agent-card__name">{{ agent.name }}</h3>
-        <span
-          class="agent-card__status"
-          :class="['agent-card__status--' + agent.status]"
-        >
-          <span class="agent-card__status-dot" />
-          {{ statusLabel }}
-        </span>
+        <h3 class="agent-card__name">
+          {{ agent.name }}
+        </h3>
+        <StatusPill
+          :status="{
+            kind: 'agent',
+            status: agent.status,
+          }"
+        />
       </div>
-      <p v-if="agent.description" class="agent-card__desc">{{ agent.description }}</p>
-    </header>
+      <p
+        v-if="agent.description"
+        class="agent-card__desc"
+      >
+        {{ agent.description }}
+      </p>
+    </template>
 
     <dl class="agent-card__meta">
       <div class="agent-card__meta-row">
@@ -63,50 +74,40 @@ function gotoDetail() {
       </div>
     </dl>
 
-    <footer class="agent-card__footer">
-      <button class="agent-card__cta" @click.stop="gotoDetail">
-        管理接入 →
-      </button>
-    </footer>
-  </article>
+    <template #footer>
+      <div class="agent-card__footer">
+        <Button
+          variant="ghost"
+          size="sm"
+          @click.stop="gotoDetail"
+        >
+          管理接入 →
+        </Button>
+      </div>
+    </template>
+  </Card>
 </template>
 
 <style lang="scss" scoped>
 .agent-card {
-  background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-lg);
-  padding: var(--space-lg);
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, transform 0.15s;
-
-  &:hover {
-    background: var(--sage-surface-hover);
-    border-color: var(--sage-accent);
-    transform: translateY(-1px);
-  }
-
-  &__head {
-    margin-bottom: var(--space-md);
-  }
-
   &__title-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: var(--space-xs);
+    gap: var(--space-sm);
   }
 
   &__name {
     font-size: var(--text-lg);
-    font-weight: 600;
+    font-weight: var(--font-semibold);
     margin: 0;
+    color: var(--color-text-heading);
   }
 
   &__desc {
-    color: var(--sage-text-secondary);
+    color: var(--color-text-tertiary);
     font-size: var(--text-sm);
-    margin: 0;
+    margin: 4px 0 0;
     overflow: hidden;
     text-overflow: ellipsis;
     display: -webkit-box;
@@ -114,70 +115,33 @@ function gotoDetail() {
     -webkit-box-orient: vertical;
   }
 
-  &__status {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-xs);
-    font-size: var(--text-xs);
-    padding: 2px var(--space-sm);
-    border-radius: var(--radius-full);
-    background: var(--sage-bg);
-
-    &--active { color: var(--sage-success); }
-    &--suspended { color: var(--sage-text-tertiary); }
-  }
-
-  &__status-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentColor;
-  }
-
   &__meta {
     display: flex;
     flex-direction: column;
     gap: var(--space-xs);
-    margin: 0 0 var(--space-md);
     padding: var(--space-sm) 0;
-    border-top: 1px solid var(--sage-surface-active);
-    border-bottom: 1px solid var(--sage-surface-active);
-  }
+    margin: 0;
 
-  &__meta-row {
-    display: flex;
-    justify-content: space-between;
-    font-size: var(--text-sm);
+    &-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: var(--text-sm);
 
-    dt {
-      color: var(--sage-text-tertiary);
-      margin: 0;
-    }
+      dt {
+        color: var(--color-text-tertiary);
+        margin: 0;
+      }
 
-    dd {
-      margin: 0;
-      color: var(--sage-text-primary);
+      dd {
+        margin: 0;
+        color: var(--color-text-primary);
+      }
     }
   }
 
   &__footer {
     display: flex;
     justify-content: flex-end;
-  }
-
-  &__cta {
-    background: transparent;
-    border: 1px solid var(--sage-accent);
-    color: var(--sage-accent-light);
-    padding: var(--space-xs) var(--space-md);
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    font-size: var(--text-sm);
-
-    &:hover {
-      background: var(--sage-accent);
-      color: white;
-    }
   }
 }
 </style>

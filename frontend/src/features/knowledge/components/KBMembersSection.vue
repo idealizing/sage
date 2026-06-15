@@ -1,17 +1,33 @@
 <script setup lang="ts">
+/**
+ * KBMembersSection — KB 成员管理(列表 + 邀请 + 改角色 + 移除)。
+ *
+ * Phase 5 改造:
+ *  - inject<any>('modal'|'toast') → useModal / useToast
+ *  - role select 走 Select 原语
+ *  - 邀请表单 Input + Select + Button
+ *  - 移除按钮 Button variant=danger-ghost
+ *  - roleLabel 集中(后续 Phase 6 复用)
+ *  - getApiErrorMessage 统一错误归一
+ *  - 自实现 .muted / .role-pill / .empty → token
+ */
 import { ref, onMounted } from 'vue'
 import {
   fetchKBMembers,
   fetchInviteKBMember,
   fetchUpdateKBMember,
   fetchRemoveKBMember,
-  type KBMember
+  type KBMember,
 } from '@/features/knowledge/api'
-import { inject } from 'vue'
+import { Button, Input, Select, EmptyState } from '@/shared/components'
+import type { SelectOption } from '@/shared/components'
+import { fmtDate } from '@/shared/utils/format'
+import { useModal, useToast } from '@/shared/composables'
+import { getApiErrorMessage } from '@/shared/utils/error'
 
 const props = defineProps<{
   kbId: string
-  canManage: boolean   // KB role ∈ {owner, editor}
+  canManage: boolean
 }>()
 
 const members = ref<KBMember[]>([])
@@ -19,13 +35,21 @@ const loading = ref(false)
 const inviteUsername = ref('')
 const inviteRole = ref<'viewer' | 'editor' | 'owner'>('viewer')
 
-const modalRef = inject<any>('modal')
-const toastRef = inject<any>('toast')
+const modal = useModal()
+const toast = useToast()
+
+const ROLE_OPTIONS: SelectOption[] = [
+  { value: 'viewer', label: '查看者' },
+  { value: 'editor', label: '编辑者' },
+  { value: 'owner', label: '所有者' },
+]
 
 async function refresh() {
   loading.value = true
   try {
     members.value = await fetchKBMembers(props.kbId)
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '成员加载失败'))
   } finally {
     loading.value = false
   }
@@ -37,26 +61,26 @@ async function invite() {
   if (!inviteUsername.value.trim()) return
   try {
     await fetchInviteKBMember(props.kbId, inviteUsername.value.trim(), inviteRole.value)
-    toastRef?.value?.success('已邀请')
+    toast.success('已邀请')
     inviteUsername.value = ''
     await refresh()
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '邀请失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '邀请失败'))
   }
 }
 
-async function changeRole(m: KBMember, role: string) {
+async function changeRole(m: KBMember, role: string | number) {
   try {
-    await fetchUpdateKBMember(props.kbId, m.user_id, role)
-    toastRef?.value?.success('已更新')
+    await fetchUpdateKBMember(props.kbId, m.user_id, String(role))
+    toast.success('已更新')
     await refresh()
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '更新失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '更新失败'))
   }
 }
 
 async function remove(m: KBMember) {
-  const ok = await modalRef?.value?.confirm(
+  const ok = await modal.confirm(
     `确定从该知识库移除「${m.display_name || m.username}」?`,
     '移除成员',
     { okLabel: '移除', danger: true }
@@ -64,10 +88,10 @@ async function remove(m: KBMember) {
   if (!ok) return
   try {
     await fetchRemoveKBMember(props.kbId, m.user_id)
-    toastRef?.value?.success('已移除')
+    toast.success('已移除')
     await refresh()
-  } catch (e: any) {
-    toastRef?.value?.error(e?.message || '移除失败')
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '移除失败'))
   }
 }
 
@@ -78,50 +102,96 @@ function roleLabel(r: string): string {
 
 <template>
   <div class="members-section">
-    <table v-if="members.length" class="members-table">
+    <table
+      v-if="members.length"
+      class="members-table"
+    >
       <thead>
         <tr>
           <th>成员</th>
           <th>用户名</th>
           <th>角色</th>
           <th>加入时间</th>
-          <th v-if="canManage" class="col-actions">操作</th>
+          <th
+            v-if="canManage"
+            class="col-actions"
+          >
+            操作
+          </th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="m in members" :key="m.user_id">
+        <tr
+          v-for="m in members"
+          :key="m.user_id"
+        >
           <td>{{ m.display_name || m.username }}</td>
-          <td class="muted">@{{ m.username }}</td>
-          <td>
-            <select v-if="canManage" :value="m.role"
-                    @change="(e: any) => changeRole(m, e.target.value)" class="role-select">
-              <option value="viewer">查看者</option>
-              <option value="editor">编辑者</option>
-              <option value="owner">所有者</option>
-            </select>
-            <span v-else class="role-pill">{{ roleLabel(m.role) }}</span>
+          <td class="members-table__muted">
+            @{{ m.username }}
           </td>
-          <td class="muted">{{ new Date(m.created_at).toLocaleDateString() }}</td>
-          <td v-if="canManage" class="col-actions">
-            <button class="row-btn danger" @click="remove(m)">移除</button>
+          <td>
+            <Select
+              v-if="canManage"
+              :model-value="m.role"
+              :options="ROLE_OPTIONS"
+              size="sm"
+              @update:model-value="(v) => changeRole(m, v)"
+            />
+            <span
+              v-else
+              class="role-pill"
+            >{{ roleLabel(m.role) }}</span>
+          </td>
+          <td class="members-table__muted numeric">
+            {{ fmtDate(m.created_at) }}
+          </td>
+          <td
+            v-if="canManage"
+            class="col-actions"
+          >
+            <Button
+              variant="danger-ghost"
+              size="sm"
+              @click="remove(m)"
+            >
+              移除
+            </Button>
           </td>
         </tr>
       </tbody>
     </table>
-    <div v-else-if="!loading" class="empty">
-      <p>该知识库还没有成员</p>
-    </div>
 
-    <form v-if="canManage" class="invite-form" @submit.prevent="invite">
-      <input v-model="inviteUsername" type="text" placeholder="用户名" class="invite-input" />
-      <select v-model="inviteRole" class="invite-select">
-        <option value="viewer">查看者</option>
-        <option value="editor">编辑者</option>
-        <option value="owner">所有者</option>
-      </select>
-      <button class="sage-btn-primary" type="submit" :disabled="!inviteUsername.trim()">
+    <EmptyState
+      v-else-if="!loading"
+      title="该知识库还没有成员"
+      description="通过下方表单邀请协作者"
+    />
+
+    <form
+      v-if="canManage"
+      class="invite-form"
+      @submit.prevent="invite"
+    >
+      <Input
+        v-model="inviteUsername"
+        type="text"
+        placeholder="用户名"
+        class="invite-form__username"
+      />
+      <Select
+        v-model="inviteRole"
+        :options="ROLE_OPTIONS"
+        size="md"
+        class="invite-form__role"
+      />
+      <Button
+        type="submit"
+        variant="primary"
+        size="md"
+        :disabled="!inviteUsername.trim()"
+      >
         邀请
-      </button>
+      </Button>
     </form>
   </div>
 </template>
@@ -130,46 +200,31 @@ function roleLabel(r: string): string {
 .members-section { display: flex; flex-direction: column; gap: var(--space-md); }
 .members-table {
   width: 100%; border-collapse: collapse;
-  background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md); overflow: hidden;
   th, td { padding: 8px var(--space-md); text-align: left; font-size: var(--text-sm); }
-  th { background: var(--sage-surface-hover); color: var(--sage-text-tertiary); font-size: var(--text-xs); text-transform: uppercase; }
-  tbody tr { border-top: 1px solid var(--sage-surface-active); }
-  .muted { color: var(--sage-text-tertiary); font-size: var(--text-xs); }
+  th {
+    background: var(--color-bg-hover);
+    color: var(--color-text-tertiary);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  tbody tr { border-top: 1px solid var(--color-hairline); }
+  &__muted { color: var(--color-text-tertiary); font-size: var(--text-xs); }
   .col-actions { text-align: right; width: 100px; }
 }
 .role-pill {
   display: inline-flex; padding: 1px 6px; border-radius: var(--radius-sm);
-  font-size: var(--text-xs); background: var(--sage-surface-active); color: var(--sage-text-secondary);
+  font-size: var(--text-xs);
+  background: var(--color-bg-active);
+  color: var(--color-text-secondary);
 }
-.role-select {
-  background: var(--sage-surface-hover); border: 1px solid var(--sage-surface-active);
-  color: var(--sage-text-primary); font-size: var(--text-xs);
-  padding: 2px 6px; border-radius: var(--radius-sm); outline: none; cursor: pointer;
-}
-.empty { padding: var(--space-xl); text-align: center; color: var(--sage-text-tertiary); font-size: var(--text-sm); }
-.invite-form { display: flex; gap: var(--space-sm); }
-.invite-input, .invite-select {
-  background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active);
-  color: var(--sage-text-primary);
-  font-size: var(--text-sm);
-  padding: 6px 10px; border-radius: var(--radius-sm); outline: none;
-}
-.invite-input { flex: 1; }
-.invite-select { width: 100px; }
-.sage-btn-primary {
-  padding: 6px 14px; background: var(--sage-accent); color: white;
-  border: none; border-radius: var(--radius-sm); font-size: var(--text-sm); cursor: pointer;
-  &:hover:not(:disabled) { background: var(--sage-accent-light); }
-  &:disabled { opacity: 0.5; cursor: not-allowed; }
-}
-.row-btn {
-  padding: 2px 8px; background: var(--sage-surface-active);
-  color: var(--sage-text-secondary); border: none; border-radius: var(--radius-sm);
-  font-size: var(--text-xs); cursor: pointer;
-  &:hover { background: var(--sage-surface-hover); }
-  &.danger { color: var(--sage-error); &:hover { background: rgba(239, 68, 68, 0.12); } }
+
+.invite-form {
+  display: flex; gap: var(--space-sm);
+  &__username { flex: 1; }
+  &__role { width: 110px; flex: 0 0 auto; }
 }
 </style>

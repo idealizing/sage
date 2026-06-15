@@ -1,5 +1,6 @@
 """FastAPI application factory and lifecycle."""
 
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -30,10 +31,9 @@ from sage.modules.workspaces.api import router as workspaces_router
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await pool.open()
-    # NOTE: AsyncPostgresSaver (LangGraph checkpoint) no longer initialized.
-    # Product session history lives in chat_messages via message_store.
-    # The legacy checkpoints/checkpoint_blobs/checkpoint_writes tables are
-    # kept for now; manual DROP deferred to a later migration.
+    # Session history lives in chat_messages via message_store.
+    # Legacy checkpoints/checkpoint_blobs/checkpoint_writes tables are unused
+    # since rc.1; `core/checkpoint.py` is dead code pending migration cleanup.
     await init_store()
     await init_mcp_storage()
     await mcp_manager.start()
@@ -52,6 +52,12 @@ async def lifespan(_: FastAPI):
 
 
 def create_app() -> FastAPI:
+    logging.basicConfig(
+        level=logging.DEBUG if settings.debug else logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
     app = FastAPI(
         title="Sage - 智能助手 API",
         description="基于 LangGraph + FastAPI 的多模态 AI Agent 后端",

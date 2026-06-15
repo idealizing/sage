@@ -1,8 +1,8 @@
 """RAG Worker for async document processing"""
 import asyncio
-import uuid
 import json
-import hashlib
+import logging
+import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -12,6 +12,8 @@ from sage.modules.knowledge.services.parser_service import document_parser
 from sage.modules.knowledge.services.chunk_service import chunk_service
 from sage.modules.knowledge.services.embedding_service import embedding_service
 from sage.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 # Worker configuration
 WORKER_ID = settings.rag_worker_id
@@ -30,20 +32,20 @@ class RAGWorker:
     async def start(self):
         """Start the worker"""
         self.running = True
-        print(f"🚀 RAG Worker {self.worker_id} started")
+        logger.info("RAG Worker %s started", self.worker_id)
 
         while self.running:
             try:
                 await self._process_next_job()
             except Exception as e:
-                print(f"Worker error: {e}")
+                logger.exception("Worker error: %s", e)
 
             await asyncio.sleep(POLL_INTERVAL)
 
     async def stop(self):
         """Stop the worker"""
         self.running = False
-        print(f"🛑 RAG Worker {self.worker_id} stopped")
+        logger.info("RAG Worker %s stopped", self.worker_id)
 
     async def _process_next_job(self):
         """Get and process the next available job"""
@@ -100,7 +102,7 @@ class RAGWorker:
 
         except Exception as e:
             error_message = str(e)
-            print(f"Job {job_id} failed: {error_message}")
+            logger.exception("Job %s failed: %s", job_id, error_message)
 
             # Check if should retry
             async with pool.connection() as conn:
@@ -131,7 +133,7 @@ class RAGWorker:
 
     async def _process_ingest(self, document_id: str, revision_id: str, job_id: str):
         """Process document ingestion"""
-        print(f"📄 Processing ingest for document {document_id}")
+        logger.info("Processing ingest for document %s", document_id)
 
         # Get document info
         async with pool.connection() as conn:
@@ -166,12 +168,14 @@ class RAGWorker:
         try:
             file_content = await cos_storage.download_bytes(storage_key)
         except Exception as e:
+            logger.exception("Failed to download file: %s", e)
             raise ValueError(f"Failed to download file: {e}")
 
         # Parse document
         try:
             parse_result = await document_parser.parse(file_content, file_type, revision_id)
         except Exception as e:
+            logger.exception("Failed to parse document: %s", e)
             raise ValueError(f"Failed to parse document: {e}")
 
         # Save sections
@@ -288,7 +292,8 @@ class RAGWorker:
                 (document_id,)
             )
 
-        print(f"✅ Ingest complete for document {document_id}: {len(chunk_result.chunks)} chunks")
+        logger.info("Ingest complete for document %s: %d chunks",
+                    document_id, len(chunk_result.chunks))
 
     async def _process_reindex(self, document_id: str, revision_id: str, job_id: str):
         """Process document reindex"""
@@ -297,7 +302,7 @@ class RAGWorker:
 
     async def _process_delete(self, document_id: str, job_id: str):
         """Process document deletion"""
-        print(f"🗑️ Processing delete for document {document_id}")
+        logger.info("Processing delete for document %s", document_id)
 
         async with pool.connection() as conn:
             # Get storage key
@@ -312,7 +317,7 @@ class RAGWorker:
                 try:
                     await cos_storage.delete(row[0])
                 except Exception as e:
-                    print(f"Failed to delete COS object: {e}")
+                    logger.warning("Failed to delete COS object: %s", e)
 
             # Update document status
             await conn.execute(
@@ -320,7 +325,7 @@ class RAGWorker:
                 (document_id,)
             )
 
-        print(f"✅ Delete complete for document {document_id}")
+        logger.info("Delete complete for document %s", document_id)
 
     async def _complete_job(self, job_id: str, status: str):
         """Mark job as complete"""

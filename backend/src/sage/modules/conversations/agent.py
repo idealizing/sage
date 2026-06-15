@@ -1,4 +1,5 @@
 from typing import Any, Dict, List, Optional, AsyncIterator, Iterator
+import logging
 from langchain_openai import ChatOpenAI
 from langchain.chat_models import init_chat_model
 from langchain_core.tools import BaseTool, tool
@@ -15,6 +16,8 @@ from pydantic import BaseModel, Field
 from sage.modules.memory import get_store
 
 from sage.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 class Reference(BaseModel):
@@ -182,15 +185,12 @@ from sage.modules.memory.tools import create_memory_tools
 
 # ==================== Agent 初始化 ====================
 
-# Checkpoint support removed from default init. Per-request memory isolation is
-# now done via create_memory_tools(user_id) closure instead of a global
-# ContextVar. The legacy AsyncPostgresSaver import is kept commented in case
-# future debugging needs a snapshot of state.
+# Session history is managed by message_store (chat_messages table);
+# LangGraph checkpointer support was removed in rc.1.
 
 
 def init_compiled_agent(
     mcp_tools: List[BaseTool] = None,
-    use_checkpointer: bool = False,
     mcp_names: List[str] = None,
     user_id: str = "default",
     rag_tool: Optional[BaseTool] = None,
@@ -202,9 +202,6 @@ def init_compiled_agent(
         mcp_tools: optional list of MCP tools (lazy load also OK).
         mcp_names: list of MCP server names (hint in system prompt).
         user_id: per-request user id (passed to memory_tool closure).
-        use_checkpointer: DEPRECATED — default False. Product sessions live
-            in ``chat_messages``; the legacy Postgres checkpointer is no
-            longer used. Keep parameter for backward-compat.
         rag_tool: optional ``search_knowledge_base`` tool with server-side
             permission closure. When omitted, the Agent has no KB access.
     """
@@ -223,20 +220,15 @@ def init_compiled_agent(
     all_tools.extend(mcp_tools)
 
     tool_names = [t.name for t in all_tools]
-    print(f"🛠️ Agent 装载了 {len(all_tools)} 个工具: {tool_names}")
-
-    # 默认关闭 checkpointer;产品会话历史由 message_store 管理
-    checkpointer = None
-    if use_checkpointer:
-        print("⚠️ use_checkpointer=True 当前已弃用(checkpoint 表保留但 Agent 不写入)")
+    logger.info("Agent loaded %d tools: %s", len(all_tools), tool_names)
 
     # 获取全局记忆存储
     try:
         store = get_store()
-        print("🧠 已连接全局记忆存储")
+        logger.info("Connected to global memory store")
     except RuntimeError:
         store = None
-        print("⚠️ 全局记忆存储未初始化")
+        logger.warning("Global memory store not initialized")
 
     # 构建系统提示
     mcp_hint = ""
@@ -276,7 +268,6 @@ def init_compiled_agent(
         model=llm,
         tools=all_tools,
         system_prompt=system_prompt,
-        checkpointer=checkpointer,
         store=store
     )
 

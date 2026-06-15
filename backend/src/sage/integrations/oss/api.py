@@ -1,7 +1,9 @@
+import logging
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from sage.integrations.oss.service import oss_service
 from sage.modules.auth import get_current_user
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # 建议路径改为 /upload，因为前缀通常已经包含 oss 了
@@ -33,5 +35,5 @@ async def handle_oss_upload(
             }
         }
     except Exception as e:
-        # 使用 HTTPException 抛出 500 错误，更符合 RESTful 规范
+        logger.exception("Upload to COS failed")
         raise HTTPException(status_code=500, detail=f"上传至 COS 失败: {str(e)}")

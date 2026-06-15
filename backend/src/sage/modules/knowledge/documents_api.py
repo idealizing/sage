@@ -1,5 +1,6 @@
 """Document upload and management API"""
 import hashlib
+import logging
 import uuid
 from typing import List, Optional
 
@@ -13,6 +14,7 @@ from sage.integrations.storage.cos import cos_storage
 from sage.modules.knowledge.services.audit_log_service import audit_log_service
 from sage.modules.knowledge.services.permission_service import permission_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 
@@ -284,6 +286,7 @@ async def upload_document(
             )
 
         except Exception as e:
+            logger.exception("Document upload failed: %s", e)
             # Mark document as failed
             await conn.execute(
                 "UPDATE documents SET status = 'failed' WHERE id = %s",

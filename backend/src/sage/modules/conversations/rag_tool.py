@@ -20,6 +20,7 @@ preserved. The Principal is captured in the closure so every call is
 auditable with the correct agent_id / source.
 """
 from typing import Any, Dict, List
+import logging
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
@@ -27,6 +28,8 @@ from pydantic import BaseModel, Field
 from sage.core.database import pool
 from sage.modules.knowledge.services.knowledge_service import knowledge_service
 from sage.modules.knowledge.services.principal import Principal
+
+logger = logging.getLogger(__name__)
 
 
 class RagSearchInput(BaseModel):
@@ -169,6 +172,7 @@ def create_rag_tool(
 
         except Exception as e:
             # Tool errors should not crash the agent run — return error dict.
+            logger.exception("RAG tool error: %s", e)
             return {"context": [], "total": 0, "error": str(e)[:200]}
 
     return search_knowledge_base

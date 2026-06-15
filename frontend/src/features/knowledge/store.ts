@@ -21,8 +21,10 @@ import type {
   DocumentItem,
   DocumentDetail,
   DocumentChunkItem,
-  DocumentStatusSummaryItem
+  DocumentStatusSummaryItem,
+  SearchHit,
 } from '@/features/knowledge/api'
+import { getApiErrorMessage } from '@/shared/utils/error'
 
 export type Document = DocumentItem
 export type KnowledgeBase = KnowledgeBaseItem
@@ -150,7 +152,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   const chunksLoading = ref(false)
 
   // KB search
-  const kbSearchResults = ref<any[]>([])
+  const kbSearchResults = ref<SearchHit[]>([])
   const kbSearching = ref(false)
   const lastKbSearchQuery = ref('')
 
@@ -303,9 +305,9 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
         await uploadSingle(kbId, next)
         next.status = 'success'
         next.progress = 100
-      } catch (e: any) {
+      } catch (e: unknown) {
         next.status = 'failed'
-        next.error = e?.message || '上传失败'
+        next.error = getApiErrorMessage(e, '上传失败')
       }
     }
     setTimeout(() => {
@@ -318,7 +320,7 @@ export const useKnowledgeStore = defineStore('knowledge', () => {
   }
 
   async function uploadSingle(kbId: string, task: UploadTask) {
-    const res: any = await fetchUploadDocument(kbId, task.file)
+    const res = await fetchUploadDocument(kbId, task.file)
     if (res?.document_id) {
       task.documentId = res.document_id
     }

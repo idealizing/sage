@@ -11,11 +11,25 @@
  *  - P2 #4: emit('close'), not a prop callback.
  *  - P2 #6: the "我已保存" checkbox is a UX reminder, not a security
  *           guarantee. Real security is "no plaintext in localStorage".
+ *
+ * Phase 6 改造:
+ *  - inject<any>('modal') → useModal()
+ *  - 自实现 .config-tab / .confirm-row → 共享 Checkbox / Button
+ *  - .btn 块 → Button variant=primary
+ *  - .warning 横幅 → Alert variant=warning
+ *  - 关闭按钮 → IconButton label="关闭"
+ *  - 颜色 / 间距 / 圆角 / 字体 token 化
+ *  - 死 CSS(.btn 块)清掉
  */
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useAgentsStore } from '@/features/agents/store'
 import { CONFIG_TEMPLATES, type ClientFormat } from '@/features/agents/config-templates'
 import CopyButton from '@/features/agents/components/CopyButton.vue'
+import {
+  Button, Checkbox, Alert, IconButton, Tabs, Spinner,
+} from '@/shared/components'
+import type { TabItem } from '@/shared/components'
+import { useModal } from '@/shared/composables'
 
 const props = defineProps<{
   open: boolean
@@ -26,7 +40,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ close: [] }>()
 
-const modalRef = inject<any>('modal')
+const modal = useModal()
 
 const store = useAgentsStore()
 
@@ -35,15 +49,21 @@ const confirmed = ref(false)
 const mcpUrl = ref<string>('')
 const mcpUrlConfigured = ref(true)
 const configWarning = ref('')
+const isLoadingConfig = ref(false)
 
 async function loadMcpConfig() {
-  const cfg = await store.loadConfig()
-  if (cfg) {
-    mcpUrl.value = cfg.mcp_url
-    mcpUrlConfigured.value = cfg.mcp_url_configured
-    if (!cfg.mcp_url_configured) {
-      configWarning.value = '管理员尚未配置 MCP 公共地址，复制配置后可能无法连接。请联系管理员后再使用。'
+  isLoadingConfig.value = true
+  try {
+    const cfg = await store.loadConfig()
+    if (cfg) {
+      mcpUrl.value = cfg.mcp_url
+      mcpUrlConfigured.value = cfg.mcp_url_configured
+      if (!cfg.mcp_url_configured) {
+        configWarning.value = '管理员尚未配置 MCP 公共地址,复制配置后可能无法连接。请联系管理员后再使用。'
+      }
     }
+  } finally {
+    isLoadingConfig.value = false
   }
 }
 
@@ -55,6 +75,11 @@ watch(() => props.open, (open) => {
 }, { immediate: true })
 
 onMounted(() => { if (props.open) loadMcpConfig() })
+
+const configTabs: TabItem[] = CONFIG_TEMPLATES.map(t => ({
+  value: t.format,
+  label: t.label,
+}))
 
 const currentConfigText = computed(() => {
   const tpl = CONFIG_TEMPLATES.find(t => t.format === activeFormat.value)
@@ -68,8 +93,8 @@ async function confirmClose() {
 
 async function onTryClose() {
   if (confirmed.value) return confirmClose()
-  const ok = await modalRef?.value?.confirm(
-    '确定关闭？关闭后无法再次查看此 Key。',
+  const ok = await modal.confirm(
+    '确定关闭?关闭后无法再次查看此 Key。',
     '关闭确认',
   )
   if (ok) confirmClose()
@@ -79,17 +104,47 @@ async function onTryClose() {
 <template>
   <Teleport to="body">
     <Transition name="fade">
-      <div v-if="open" class="agent-key-dialog" @click.self="onTryClose">
-        <div class="agent-key-dialog__panel" @click.stop>
+      <div
+        v-if="open"
+        class="agent-key-dialog"
+        @click.self="onTryClose"
+      >
+        <div
+          class="agent-key-dialog__panel"
+          @click.stop
+        >
           <header class="agent-key-dialog__head">
             <h2>连接凭证已创建</h2>
-            <button class="agent-key-dialog__close" @click="onTryClose" aria-label="关闭">×</button>
+            <IconButton
+              label="关闭"
+              variant="ghost"
+              size="md"
+              @click="onTryClose"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 14 14"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M3 3l8 8M11 3L3 11"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </IconButton>
           </header>
 
           <!-- P1 #5: unconfigured public URL warning -->
-          <div v-if="configWarning" class="agent-key-dialog__warning">
-            ⚠️ {{ configWarning }}
-          </div>
+          <Alert
+            v-if="configWarning"
+            variant="warning"
+          >
+            {{ configWarning }}
+          </Alert>
 
           <!-- Section 1: warning to save the key -->
           <p class="agent-key-dialog__intro">
@@ -100,52 +155,76 @@ async function onTryClose() {
           <div class="agent-key-dialog__key-block">
             <div class="agent-key-dialog__key-label">
               API Key
-              <span v-if="keyName" class="agent-key-dialog__key-name">（{{ keyName }}）</span>
+              <span
+                v-if="keyName"
+                class="agent-key-dialog__key-name"
+              >({{ keyName }})</span>
             </div>
             <pre class="agent-key-dialog__key-text">{{ plaintext }}</pre>
-            <CopyButton :text="plaintext" label="复制 Key" size="md" />
+            <CopyButton
+              :text="plaintext"
+              label="复制 Key"
+              size="md"
+            />
           </div>
 
           <!-- Section 3: MCP URL from /config -->
           <div class="agent-key-dialog__url-block">
-            <div class="agent-key-dialog__key-label">MCP 地址</div>
+            <div class="agent-key-dialog__key-label">
+              MCP 地址
+            </div>
             <div class="agent-key-dialog__url-row">
               <code class="agent-key-dialog__url-text">{{ mcpUrl || '加载中…' }}</code>
-              <CopyButton v-if="mcpUrl" :text="mcpUrl" label="复制 URL" size="sm" />
+              <CopyButton
+                v-if="mcpUrl"
+                :text="mcpUrl"
+                label="复制 URL"
+                size="sm"
+              />
             </div>
           </div>
 
           <!-- Section 4: client config templates -->
           <div class="agent-key-dialog__config">
-            <div class="agent-key-dialog__key-label">配置方式</div>
-            <div class="config-tabs">
-              <button
-                v-for="tpl in CONFIG_TEMPLATES"
-                :key="tpl.format"
-                class="config-tab"
-                :class="{ 'config-tab--active': activeFormat === tpl.format }"
-                @click="activeFormat = tpl.format"
-              >{{ tpl.label }}</button>
+            <div class="agent-key-dialog__key-label">
+              配置方式
             </div>
+            <Tabs
+              v-model="activeFormat"
+              :items="configTabs"
+              aria-label="配置方式"
+            />
             <pre class="agent-key-dialog__config-text"><code>{{ currentConfigText }}</code></pre>
-            <CopyButton :text="currentConfigText" label="复制配置" size="sm" />
+            <CopyButton
+              :text="currentConfigText"
+              label="复制配置"
+              size="sm"
+            />
             <p class="agent-key-dialog__hint">
-              💡 Key 已自动填入配置；URL 取自服务端配置。
+              💡 Key 已自动填入配置;URL 取自服务端配置。
             </p>
           </div>
 
           <!-- Section 5: confirmation checkbox + close button -->
           <div class="agent-key-dialog__confirm">
-            <label class="confirm-row">
-              <input type="checkbox" v-model="confirmed" />
-              <span>我已安全保存此 Key（此为 UX 提醒，真正的安全边界是 plaintext 不被持久化）</span>
-            </label>
+            <Checkbox
+              v-model="confirmed"
+              label="我已安全保存此 Key(此为 UX 提醒,真正的安全边界是 plaintext 不被持久化)"
+            />
             <div class="agent-key-dialog__actions">
-              <button
-                class="btn btn--primary"
+              <Button
+                variant="primary"
                 :disabled="!confirmed"
                 @click="confirmClose"
-              >完成</button>
+              >
+                <template v-if="isLoadingConfig">
+                  <Spinner size="sm" />
+                  加载中…
+                </template>
+                <template v-else>
+                  完成
+                </template>
+              </Button>
             </div>
           </div>
         </div>
@@ -158,18 +237,19 @@ async function onTryClose() {
 .agent-key-dialog {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.7);
+  background: var(--color-overlay-scrim);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  z-index: var(--z-modal);
   padding: var(--space-xl);
   overflow-y: auto;
 
   &__panel {
-    background: var(--sage-bg);
-    border: 1px solid var(--sage-surface-active);
+    background: var(--color-bg-elevated);
+    border: 1px solid var(--color-border-default);
     border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
     max-width: 720px;
     width: 100%;
     max-height: 90vh;
@@ -188,54 +268,39 @@ async function onTryClose() {
     h2 {
       font-size: var(--text-2xl);
       margin: 0;
+      font-family: var(--font-display);
+      color: var(--color-text-heading);
     }
   }
 
-  &__close {
-    background: transparent;
-    border: none;
-    color: var(--sage-text-secondary);
-    cursor: pointer;
-    font-size: 28px;
-    line-height: 1;
-    padding: 0 var(--space-sm);
-
-    &:hover { color: var(--sage-text-primary); }
-  }
-
   &__intro {
-    color: var(--sage-text-secondary);
+    color: var(--color-text-secondary);
     font-size: var(--text-base);
-  }
-
-  &__warning {
-    background: rgba(245, 158, 11, 0.15);
-    border-left: 3px solid var(--sage-warning);
-    padding: var(--space-sm) var(--space-md);
-    color: var(--sage-warning);
-    font-size: var(--text-sm);
-    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    margin: 0;
   }
 
   &__key-block,
   &__url-block,
   &__config {
-    background: var(--sage-surface);
-    border: 1px solid var(--sage-surface-active);
+    background: var(--color-bg-surface);
+    border: 1px solid var(--color-border-default);
     border-radius: var(--radius-md);
     padding: var(--space-md);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
   }
 
   &__key-label {
-    color: var(--sage-text-tertiary);
+    color: var(--color-text-tertiary);
     font-size: var(--text-xs);
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    margin-bottom: var(--space-sm);
+    margin-bottom: var(--space-xs);
   }
 
   &__key-name {
-    color: var(--sage-text-secondary);
+    color: var(--color-text-secondary);
     text-transform: none;
     letter-spacing: 0;
     font-size: var(--text-sm);
@@ -244,14 +309,14 @@ async function onTryClose() {
   &__key-text {
     font-family: var(--font-mono);
     font-size: var(--text-base);
-    color: var(--sage-text-primary);
-    background: var(--sage-bg);
+    color: var(--color-text-primary);
+    background: var(--color-bg-elevated);
     padding: var(--space-sm) var(--space-md);
     border-radius: var(--radius-sm);
     word-break: break-all;
     user-select: all;
-    margin: 0 0 var(--space-sm);
-    border: 1px solid var(--sage-surface-active);
+    margin: 0;
+    border: 1px solid var(--color-border-default);
   }
 
   &__url-row {
@@ -263,30 +328,32 @@ async function onTryClose() {
   &__url-text {
     flex: 1;
     font-family: var(--font-mono);
-    color: var(--sage-accent-light);
-    background: var(--sage-bg);
+    color: var(--color-accent);
+    background: var(--color-bg-elevated);
     padding: var(--space-sm) var(--space-md);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--sage-surface-active);
+    border: 1px solid var(--color-border-default);
     word-break: break-all;
   }
 
   &__config-text {
     font-family: var(--font-mono);
     font-size: var(--text-sm);
-    color: var(--sage-text-primary);
-    background: var(--sage-bg);
+    color: var(--color-text-primary);
+    background: var(--color-bg-elevated);
     padding: var(--space-md);
     border-radius: var(--radius-sm);
-    border: 1px solid var(--sage-surface-active);
+    border: 1px solid var(--color-border-default);
     overflow-x: auto;
-    margin: 0 0 var(--space-sm);
+    margin: 0;
 
-    code { color: inherit; }
+    code {
+      color: inherit;
+    }
   }
 
   &__hint {
-    color: var(--sage-text-tertiary);
+    color: var(--color-text-tertiary);
     font-size: var(--text-xs);
     margin: var(--space-xs) 0 0;
   }
@@ -300,60 +367,6 @@ async function onTryClose() {
   &__actions {
     display: flex;
     justify-content: flex-end;
-  }
-}
-
-.config-tabs {
-  display: flex;
-  gap: var(--space-xs);
-  margin-bottom: var(--space-sm);
-}
-
-.config-tab {
-  padding: var(--space-xs) var(--space-md);
-  background: var(--sage-bg);
-  border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-sm);
-  color: var(--sage-text-secondary);
-  font-size: var(--text-sm);
-  cursor: pointer;
-
-  &--active {
-    color: var(--sage-text-primary);
-    border-color: var(--sage-accent);
-  }
-}
-
-.confirm-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  color: var(--sage-text-secondary);
-  font-size: var(--text-sm);
-  cursor: pointer;
-
-  input[type="checkbox"] {
-    width: 16px;
-    height: 16px;
-  }
-}
-
-.btn {
-  padding: var(--space-sm) var(--space-xl);
-  border: 1px solid var(--sage-surface-active);
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
-  cursor: pointer;
-  background: transparent;
-  color: var(--sage-text-primary);
-
-  &--primary {
-    background: var(--sage-accent);
-    color: white;
-    border-color: var(--sage-accent);
-
-    &:hover { background: var(--sage-accent-light); }
-    &:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 }
 

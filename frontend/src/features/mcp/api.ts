@@ -18,9 +18,13 @@ export interface McpServerCreate {
   transport_type: 'stdio' | 'sse' | 'streamable-http'
   command?: string
   args?: string[]
-  env_vars?: Record<string, any>
+  env_vars?: Record<string, string>
   url?: string
-  headers?: Record<string, any>
+  headers?: Record<string, string>
+}
+
+export interface McpActionResponse {
+  message: string
 }
 
 export function fetchMcpServers() {
@@ -39,28 +43,28 @@ export function fetchAddMcpServer(data: McpServerCreate) {
 }
 
 export function fetchDeleteMcpServer(id: string) {
-  return request<any>({
+  return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}`,
     method: 'DELETE'
   })
 }
 
 export function fetchStartMcp(id: string) {
-  return request<any>({
+  return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}/start`,
     method: 'POST'
   })
 }
 
 export function fetchStopMcp(id: string) {
-  return request<any>({
+  return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}/stop`,
     method: 'POST'
   })
 }
 
 export function fetchRestartMcp(id: string) {
-  return request<any>({
+  return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}/restart`,
     method: 'POST'
   })

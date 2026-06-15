@@ -23,6 +23,7 @@ Every read/write/delete writes a row to ``audit_events`` with
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, List, Optional
@@ -36,6 +37,8 @@ from sage.modules.knowledge.services.audit_log_service import audit_log_service
 from sage.modules.knowledge.services.principal import Principal
 from sage.modules.memory.schemas import MemoryValue
 from sage.modules.memory.store import get_store
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass

@@ -6,6 +6,7 @@ MCP 动态进程管理器
 - 支持 stdio 和 SSE 两种传输模式
 """
 import asyncio
+import logging
 import os
 from typing import Dict, List, Optional
 from contextlib import AsyncExitStack
@@ -19,6 +20,8 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from langchain_core.tools import BaseTool
 
 from sage.modules.mcp.mcp_config import mcp_config_manager, MCPServerConfig
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -61,18 +64,18 @@ class MCPManager:
         """启动管理器，自动启动所有标记为 auto_start 的 MCP"""
         # 使用新方法：获取所有 auto_start=True 且非 inactive 的配置
         auto_start_configs = await mcp_config_manager.get_auto_start_configs()
-        print(f"🔌 正在启动 {len(auto_start_configs)} 个 MCP...")
+        logger.info("Starting %d MCP servers...", len(auto_start_configs))
 
         for config in auto_start_configs:
             try:
                 await self.start_server(config.id)
             except Exception as e:
-                print(f"⚠️  启动 MCP {config.name} 失败: {e}")
+                logger.warning("MCP %s start failed: %s", config.name, e)
                 await mcp_config_manager.update_status(config.id, "error", str(e))
 
         # 启动健康检查任务
         self._health_check_task = asyncio.create_task(self._health_check_loop())
-        print(f"✅ MCP 管理器已启动，健康检查间隔 {self.HEALTH_CHECK_INTERVAL}s")
+        logger.info("MCP manager started, health check interval %ds", self.HEALTH_CHECK_INTERVAL)
 
     async def stop(self):
         """停止所有 MCP"""
@@ -99,7 +102,7 @@ class MCPManager:
             await mcp_config_manager.update_status(mcp_id, "connecting")
 
             try:
-                print(f"🔌 正在启动 MCP: {config.name} ({config.transport_type})...")
+                logger.info("Starting MCP: %s (%s)...", config.name, config.transport_type)
 
                 exit_stack = AsyncExitStack()
 
@@ -110,7 +113,7 @@ class MCPManager:
                         raise ValueError("streamable-http 模式需要提供 URL")
 
                     headers = config.headers or {}
-                    print(f"   连接到 Streamable HTTP 端点: {config.url}")
+                    logger.info("  Connecting to Streamable HTTP endpoint: %s", config.url)
                     # 增加 60 秒超时
                     transport_context = streamablehttp_client(config.url, headers=headers, timeout=60)
                     transport = await exit_stack.enter_async_context(transport_context)
@@ -122,9 +125,9 @@ class MCPManager:
                         raise ValueError("SSE 模式需要提供 URL")
 
                     headers = config.headers or {}
-                    print(f"   连接到 SSE 端点: {config.url}")
+                    logger.info("  Connecting to SSE endpoint: %s", config.url)
                     if headers:
-                        print(f"   使用认证 headers")
+                        logger.info("  Using auth headers")
                     # 增加 60 秒超时，防止连接被意外关闭
                     transport_context = sse_client(config.url, headers=headers, timeout=60)
                     transport = await exit_stack.enter_async_context(transport_context)
@@ -146,7 +149,7 @@ class MCPManager:
 
                 # 加载工具
                 tools = await load_mcp_tools(session)
-                print(f"✅ {config.name} 加载了 {len(tools)} 个工具")
+                logger.info("%s loaded %d tools", config.name, len(tools))
 
                 # 构建工具目录
                 tool_descriptions = {}
@@ -169,7 +172,7 @@ class MCPManager:
                 return True
 
             except Exception as e:
-                print(f"❌ 启动 MCP {config.name} 失败: {str(e)}")
+                logger.error("Failed to start MCP %s: %s", config.name, e)
                 await mcp_config_manager.update_status(mcp_id, "error", str(e))
                 raise
 
@@ -183,7 +186,7 @@ class MCPManager:
         if mcp_id not in self.sessions:
             return False
 
-        print(f"🛑 正在停止 MCP: {mcp_id}...")
+        logger.info("Stopping MCP: %s...", mcp_id)
 
         try:
             # 清理工具名称映射
@@ -201,7 +204,7 @@ class MCPManager:
             return True
 
         except Exception as e:
-            print(f"⚠️  停止 MCP {mcp_id} 时出错: {e}")
+            logger.warning("Error stopping MCP %s: %s", mcp_id, e)
             return False
 
     async def restart_server(self, mcp_id: str, reset_count: bool = True) -> bool:
@@ -305,7 +308,7 @@ class MCPManager:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                print(f"⚠️  健康检查出错: {e}")
+                logger.warning("Health check error: %s", e)
 
     async def _check_all_health(self):
         """检查所有 MCP 健康状态，自动重启失败的服务"""
@@ -318,12 +321,12 @@ class MCPManager:
 
                 # 如果之前是 error 状态，现在恢复了
                 if session.config.status == "error":
-                    print(f"✅ MCP {session.config.name} 已恢复")
+                    logger.info("MCP %s recovered", session.config.name)
                     await mcp_config_manager.update_status(mcp_id, "active")
                     session.restart_count = 0  # 重置计数
 
             except Exception as e:
-                print(f"⚠️  MCP {session.config.name} 健康检查失败: {e}")
+                logger.warning("MCP %s health check failed: %s", session.config.name, e)
                 await self._handle_unhealthy_mcp(mcp_id, session, str(e))
 
     async def _handle_unhealthy_mcp(self, mcp_id: str, session: MCPSession, error_msg: str):
@@ -335,7 +338,8 @@ class MCPManager:
 
         # 检查重启次数限制
         if session.restart_count >= self.MAX_RESTART_COUNT:
-            print(f"🚫 MCP {config.name} 已达最大重启次数 ({session.restart_count})，停止自动重启")
+            logger.info("MCP %s reached max restart count (%d), stopping auto-restart",
+                        config.name, session.restart_count)
             await mcp_config_manager.update_status(mcp_id, "failed", f"重启次数超限: {error_msg}")
             return
 
@@ -350,16 +354,17 @@ class MCPManager:
             elapsed = now - session.last_restart_time
             if elapsed < backoff:
                 wait_time = backoff - elapsed
-                print(f"⏳ MCP {config.name} 等待退避 {wait_time:.0f}s 后重启")
+                logger.info("MCP %s waiting backoff %.0fs before restart",
+                            config.name, wait_time)
                 return
 
         # 尝试重启
-        print(f"🔄 正在重启 MCP {config.name} (第 {session.restart_count + 1} 次)...")
+        logger.info("Restarting MCP %s (attempt %d)...", config.name, session.restart_count + 1)
         await mcp_config_manager.update_status(mcp_id, "restarting", f"自动重启中...")
 
         try:
             await self.restart_server(mcp_id)
-            print(f"✅ MCP {config.name} 重启成功")
+            logger.info("MCP %s restarted successfully", config.name)
 
             # 更新重启计数
             if mcp_id in self.sessions:
@@ -367,7 +372,7 @@ class MCPManager:
                 self.sessions[mcp_id].last_restart_time = time.time()
 
         except Exception as restart_error:
-            print(f"❌ MCP {config.name} 重启失败: {restart_error}")
+            logger.error("MCP %s restart failed: %s", config.name, restart_error)
             await mcp_config_manager.update_status(mcp_id, "error", f"重启失败: {restart_error}")
 
             # 即使重启失败，也更新计数

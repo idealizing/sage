@@ -2,6 +2,7 @@
 MCP 配置管理 - JSON 文件持久化
 """
 import json
+import logging
 import os
 import asyncio
 from typing import Dict, List, Optional, Literal
@@ -11,6 +12,8 @@ from uuid import uuid4
 import aiofiles
 
 from sage.core.settings import settings
+
+logger = logging.getLogger(__name__)
 
 
 # 数据目录（使用相对路径，基于项目根目录）
@@ -84,7 +87,7 @@ class MCPConfigManager:
 
             await self._load_to_cache()
             self._initialized = True
-            print(f"✅ MCP 配置存储已加载: {len(self._cache)} 个配置")
+            logger.info("MCP config storage loaded: %d configs", len(self._cache))
 
     async def _load_to_cache(self):
         """从文件加载到内存缓存"""
@@ -101,7 +104,7 @@ class MCPConfigManager:
         except json.JSONDecodeError:
             self._cache = {}
         except Exception as e:
-            print(f"⚠️  加载 MCP 配置失败: {e}")
+            logger.warning("MCP config load failed: %s", e)
             self._cache = {}
 
     async def _save_file(self, data: dict):

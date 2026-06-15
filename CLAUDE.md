@@ -101,7 +101,7 @@ The `sage` package is installed from `src/`. Imports across modules use the inst
 - `workspaces/` — multi-tenant workspace + membership.
 - `knowledge/` — KBs, documents, search, statistics, ingestion worker. See "RAG pipeline" below.
 - `conversations/` — unified chat endpoint (`POST /api/v1/chat/completions/stream` SSE), session/message persistence in `message_store.py`, RAG exposed as an Agent tool (`rag_tool.py`) so the model can opt in.
-- `agents/` — agent definitions (consumed by chat). Note: agents live under `conversations/` and `mcp_server/`; the dedicated `modules/agents` directory was removed in rc.1.
+- Agent definitions are consumed by `conversations/` and `mcp_server/`; no standalone `modules/agents/` (removed in rc.1).
 - `memory/` — long-term memory store (global namespace by current design — see `performance/README.md` "状态隔离").
 - `mcp/` — external MCP client: `mcp_config.py` (storage), `mcp_manager.py` (lifecycle), `servers_api.py` (admin CRUD), `security_api.py`.
 - `mcp_server/` — Sage's own MCP server (FastMCP) mounted at `/mcp` on the FastAPI root. Bearer tokens use the `sage_` prefix.
@@ -129,13 +129,13 @@ The `sage` package is installed from `src/`. Imports across modules use the inst
 Vite project with `base: '/sage/'`. The dev proxy strips `/sage/api` and forwards to `VITE_API_BASE_URL` (default `http://localhost:8888`). Vendor chunks are pre-split into `vue-vendor` and `ui-vendor` via `manualChunks`.
 
 **`src/app/`** — bootstrap only:
-- `main.ts` creates app + Pinia, calls `auth.checkAuth()` *before* installing the router so the first `beforeEach` sees a settled `isAuthenticated` (no flash of `/login` on reload).
+- `main.ts` creates app + Pinia, calls `auth.checkAuth()` *before* installing the router so the first `beforeEach` sees a settled `isAuthenticated` (no flash of `/login` on reload). If already authenticated, preloads workspaces so `AppSidebar` can immediately fetch sessions. For the cold-start→login path, `authStore.login()` loads workspaces after authentication (see `features/auth/store.ts`).
 - `App.vue` chooses between `AppLayout` and bare `<router-view>` based on `route.name === 'login'`.
 - `router/index.ts` — all routes. Routes marked `meta.requiresWorkspaceAdmin: true` are checked in `router/guards.ts` (redirects to `/agents?denied=1` if the user's workspace role isn't owner/admin).
 
 **`src/shared/`** — used by ≥2 features:
 - `request/` — axios instance with `/sage/api/v1` base, 60 s timeout, `withCredentials: true`, JWT injected from localStorage. `ApiError` is thrown on failure. 401 refresh is intentionally disabled (see `request/index.ts:23`).
-- `components/` — `AppHeader`, `AppSidebar`, `Modal`, `Toast` (provided/injected from `App.vue`).
+- `components/` — `AppHeader`, `AppSidebar`, `Alert`, `Modal`, `Toast` (provided/injected from `App.vue`).
 - `composables/useTheme.ts` — dark/light theme.
 - `api/oss.ts` — shared OSS upload helper.
 
@@ -170,5 +170,5 @@ Use `scripts/start.sh` / `scripts/stop.sh` on the host to manage both units toge
 - **JWT cookie vs header**: `get_current_user` accepts both `Authorization: Bearer …` and the `access_token` cookie. Frontend axios sends the header from localStorage; the cookie is for SSR/server-rendered scenarios that aren't currently used.
 - **`cos-python-sdk-v5` is async-only**; the worker awaits `cos_storage.download_bytes(...)` and `cos_storage.delete(...)`. Don't wrap those in `asyncio.run` or you'll deadlock under load.
 - **`embedding_service.vector_to_db_format`** writes pgvector halfvec literals like `[0.1,0.2,…]`. If you change the format, also change `worker.py`'s `INSERT INTO rag_chunks_new (… embedding …)` SQL parameter — the value goes through psycopg's parameter substitution, not a string-concat into SQL.
-- **No CI lint enforcement**: ruff/pyright/eslint configs are not in the repo. `npm run lint` and `npm run typecheck` are the only checks; both are local-only.
-- **Many `frontend/*.mjs` files at the repo root** are dev scratch from the rc.1 redesign (Playwright probes, screenshot helpers). Don't treat them as load-bearing. The production frontend is what `npm run build` produces into `frontend/dist/`, served by `blog-nginx` from a bind-mount.
+- **No CI lint enforcement**: ruff/pyright configs are not in the repo. `frontend/eslint.config.js` exists for local use. `npm run lint` and `npm run typecheck` are the only automated checks; both are local-only.
+- **Many `frontend/*.mjs` files at the repo root** are dev scratch from the rc.1 redesign (Playwright probes, screenshot helpers). Also `artifacts/screenshots/` contains one-off dev artefacts. Don't treat these as load-bearing. The production frontend is what `npm run build` produces into `frontend/dist/`, served by `blog-nginx` from a bind-mount.

@@ -143,14 +143,14 @@ export function fetchUploadDocument(kbId: string, file: File) {
 }
 
 export function fetchDeleteDocument(docId: string) {
-  return request<any>({
+  return request<{ message: string }>({
     url: `/documents/${docId}`,
     method: 'DELETE'
   })
 }
 
 export function fetchReindexDocument(docId: string) {
-  return request<any>({
+  return request<{ message: string }>({
     url: `/documents/${docId}/reindex`,
     method: 'POST'
   })

@@ -23,15 +23,22 @@ export function fetchCreateWorkspace(data: { name: string; slug: string }) {
   })
 }
 
+export interface WorkspaceMember {
+  user_id: string
+  username: string
+  display_name: string
+  role: string
+}
+
 export function fetchWorkspaceMembers(workspaceId: string) {
-  return request<any[]>({
+  return request<WorkspaceMember[]>({
     url: `/workspaces/${workspaceId}/members`,
     method: 'GET'
   })
 }
 
 export function fetchAddMember(workspaceId: string, data: { username: string; role: string }) {
-  return request<any>({
+  return request<WorkspaceMember>({
     url: `/workspaces/${workspaceId}/members`,
     method: 'POST',
     data
@@ -39,7 +46,7 @@ export function fetchAddMember(workspaceId: string, data: { username: string; ro
 }
 
 export function fetchRemoveMember(workspaceId: string, userId: string) {
-  return request<any>({
+  return request<{ message: string }>({
     url: `/workspaces/${workspaceId}/members/${userId}`,
     method: 'DELETE'
   })

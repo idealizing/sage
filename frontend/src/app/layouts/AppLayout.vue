@@ -1,36 +1,33 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+/**
+ * AppLayout — 三段式布局壳(顶栏 + 侧栏 + 主区)。
+ *
+ * Phase 1.5 微调:
+ *  - 改用 useBreakpoint('md') 替代手写 resize listener
+ *  - 内部 z-index 走 token(--z-main 不存在,这里只调 spacing 即可)
+ */
+import { ref, watch } from 'vue'
 import AppHeader from '@/shared/components/AppHeader.vue'
 import AppSidebar from '@/shared/components/AppSidebar.vue'
+import { useBreakpoint } from '@/shared/composables'
 
 const sidebarOpen = ref(true)
-const isMobile = ref(window.innerWidth < 768)
+const isMobile = useBreakpoint('md', 'down')
 
-function onResize() {
-  isMobile.value = window.innerWidth < 768
-  if (!isMobile.value) sidebarOpen.value = true
-}
-onMounted(() => window.addEventListener('resize', onResize))
-onUnmounted(() => window.removeEventListener('resize', onResize))
-
-function toggleSidebar() {
-  sidebarOpen.value = !sidebarOpen.value
-}
-
-function closeSidebarOnMobile() {
-  if (isMobile.value) {
-    sidebarOpen.value = false
-  }
-}
+watch(isMobile, (m) => {
+  if (!m) sidebarOpen.value = true
+})
 </script>
 
 <template>
-  <div class="sage-layout" :class="{ 'sidebar-open': sidebarOpen }">
-    <AppHeader @toggle-sidebar="toggleSidebar" />
-    <div class="sage-layout-body">
+  <div
+    class="sage-layout"
+    :class="{ 'sidebar-open': sidebarOpen }"
+  >
+    <AppHeader />
+    <div class="sage-layout__body">
       <AppSidebar
         :open="sidebarOpen"
-        @close="closeSidebarOnMobile"
       />
       <main class="sage-main">
         <router-view />
@@ -44,10 +41,10 @@ function closeSidebarOnMobile() {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: var(--sage-bg);
+  background: var(--color-bg-app);
 }
 
-.sage-layout-body {
+.sage-layout__body {
   display: flex;
   flex: 1;
   overflow: hidden;

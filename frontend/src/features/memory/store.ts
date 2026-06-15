@@ -81,8 +81,8 @@ export const useMemoryStore = defineStore('memory', () => {
       total.value = res.total
       page.value = res.page
       pageSize.value = res.page_size
-    } catch (e: any) {
-      listError.value = e?.message || '加载失败'
+    } catch (e) {
+      listError.value = e instanceof Error ? e.message : String(e)
       memories.value = []
       total.value = 0
     } finally {
@@ -90,9 +90,34 @@ export const useMemoryStore = defineStore('memory', () => {
     }
   }
 
+  /**
+   * 收口:setFilter + 自动 reset page=1 + loadList。
+   *
+   * 之前 MemoryList 5 个 onChange handler 各自重复
+   *   memoryStore.setFilter('x', v); void memoryStore.loadList()
+   * 模式;现在统一走这个 action。
+   */
+  async function setFilterAndLoad<K extends keyof MemoryFilters>(
+    key: K,
+    value: MemoryFilters[K]
+  ): Promise<void> {
+    filters.value[key] = value
+    page.value = 1
+    await loadList()
+  }
+
   function setFilter<K extends keyof MemoryFilters>(key: K, value: MemoryFilters[K]) {
     filters.value[key] = value
     page.value = 1  // filter change → first page
+  }
+
+  /**
+   * 设置页码并 reload。Page 变化不影响 filters;放在 store 里集中触发 loadList。
+   */
+  async function setPageAndLoad(p: number): Promise<void> {
+    if (p === page.value) return
+    page.value = p
+    await loadList()
   }
 
   function setPage(p: number) {
@@ -110,8 +135,8 @@ export const useMemoryStore = defineStore('memory', () => {
     detailError.value = null
     try {
       currentDetail.value = await fetchMemoryDetail(key)
-    } catch (e: any) {
-      detailError.value = e?.message || '加载失败'
+    } catch (e) {
+      detailError.value = e instanceof Error ? e.message : String(e)
       currentDetail.value = null
     } finally {
       detailLoading.value = false
@@ -161,7 +186,8 @@ export const useMemoryStore = defineStore('memory', () => {
     isLoadingStats.value = true
     try {
       stats.value = await fetchMemoryStats()
-    } catch {
+    } catch (e) {
+      // stats 是非关键路径,失败只静默;UI 会自然不渲染 stats strip
       stats.value = null
     } finally {
       isLoadingStats.value = false
@@ -175,7 +201,8 @@ export const useMemoryStore = defineStore('memory', () => {
     try {
       const res = await fetchMemoryVisualization(method)
       points.value = res?.points || []
-    } catch {
+    } catch (e) {
+      // viz 失败也只静默(原行为)
       points.value = []
     } finally {
       isLoadingViz.value = false
@@ -189,7 +216,7 @@ export const useMemoryStore = defineStore('memory', () => {
     stats, isLoadingStats,
     points, isLoadingViz, vizMethod,
     // list
-    loadList, setFilter, setPage, resetFilters, listParams,
+    loadList, setFilter, setPage, setFilterAndLoad, setPageAndLoad, resetFilters, listParams,
     // detail
     loadDetail, clearDetail,
     // mutate

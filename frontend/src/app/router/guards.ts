@@ -11,11 +11,25 @@ import { useWorkspaceStore } from '@/features/workspace/store'
  *    owner / admin role in the current workspace. Otherwise show an
  *    inline "权限不足" page rather than letting the page render
  *    and 403 inside.
+ * 3. **Dev-only routes**: `/_design` is internal QA. In production the
+ *    route is dead-code-eliminated via `import.meta.env.DEV`; this guard
+ *    is a second line of defense in case the route is registered some
+ *    other way (e.g. someone hard-imports the component).
  *
  * The admin check is async; we gate on it in the same beforeEach hook.
  */
 export function setupAuthGuard(router: Router) {
   router.beforeEach(async (to, _from, next) => {
+    // Dev-only routes (e.g. /_design): in production, send to home.
+    if (to.meta?.devOnly && !import.meta.env.DEV) {
+      return next({ path: '/' })
+    }
+
+    // Dev-only routes bypass auth (they are internal previews).
+    if (to.meta?.devOnly && import.meta.env.DEV) {
+      return next()
+    }
+
     const auth = useAuthStore()
 
     if (to.name === 'login') {

@@ -3,7 +3,7 @@ import { ApiError } from '@/shared/request'
 import { getToken } from '@/shared/request/shared'
 
 export interface SessionItem {
-  id: string
+  session_id: string
   title: string
   message_count?: number
   latest_time?: string

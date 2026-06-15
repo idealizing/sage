@@ -1,33 +1,58 @@
 <script setup lang="ts">
-import { ref, inject } from 'vue'
+/**
+ * LoginView — Sage 登录 / 注册。
+ *
+ * Phase 2 迁移:
+ *  - Card 原语装卡(去掉散装的 .login-card 块)
+ *  - Input + 显式 <label for> 关联(WCAG 1.3.1)
+ *  - 错误区改 Alert variant=error(role=alert aria-live=assertive 内置)
+ *  - Button loading 状态(从 authStore.isLoading 派生,不在 view 重复 state)
+ *  - emoji icon 包 aria-hidden
+ *  - inject<any>('toast') → 类型化 useToast()
+ *  - 所有颜色 / 间距 / 圆角走 token
+ */
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/features/auth/store'
+import { Alert, Button, Card, Input } from '@/shared/components'
+import { useToast } from '@/shared/composables'
+import { getApiErrorMessage } from '@/shared/utils/error'
 
 const router = useRouter()
 const authStore = useAuthStore()
-const toastRef = inject<any>('toast')
+const toast = useToast()
 
 const isRegister = ref(false)
 const username = ref('')
 const password = ref('')
 const nickname = ref('')
 const error = ref('')
-const isLoading = ref(false)
+
+const isLoading = computed(() => authStore.isLoading)
+const submitLabel = computed(() => (isRegister.value ? '注册' : '登录'))
+
+// useId() 在 Vue 3.5+ 可用,这里手写一个稳定 id 即可
+let counter = 0
+const fieldId = (k: string) => `login-${++counter}-${k}`
+const usernameId = fieldId('username')
+const passwordId = fieldId('password')
+const nicknameId = fieldId('nickname')
 
 async function handleSubmit() {
   error.value = ''
-  isLoading.value = true
   const result = isRegister.value
     ? await authStore.register(username.value, password.value, nickname.value)
     : await authStore.login(username.value, password.value)
-  isLoading.value = false
 
   if (result.success) {
-    toastRef?.value?.success(isRegister.value ? '注册成功' : '登录成功')
-    const redirect = router.currentRoute.value.query.redirect as string
+    toast.success(isRegister.value ? '注册成功' : '登录成功')
+    const redirect = router.currentRoute.value.query.redirect as string | undefined
     router.push(redirect || '/')
   } else {
-    error.value = result.error || (isRegister.value ? '注册失败' : '登录失败')
+    error.value = getApiErrorMessage(
+      new Error(result.error),
+      isRegister.value ? '注册失败' : '登录失败'
+    )
   }
 }
 
@@ -39,66 +64,214 @@ function toggleMode() {
 
 <template>
   <div class="login-view">
-    <div class="login-card">
-      <div class="login-icon">🧙‍♂️</div>
-      <h2>{{ isRegister ? '注册' : '登录' }} Sage</h2>
-      <p class="login-subtitle">智能助手平台</p>
-
-      <form @submit.prevent="handleSubmit">
-        <div class="form-group">
-          <label>用户名</label>
-          <input v-model="username" type="text" placeholder="请输入用户名" autocomplete="username" required />
+    <Card
+      padding="lg"
+      class="login-card"
+    >
+      <template #header>
+        <div class="login-header">
+          <div
+            class="login-icon"
+            aria-hidden="true"
+          >
+            <svg
+              width="34"
+              height="34"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 21V11" />
+              <path d="M12 11c-3 -1 -5 -4 -5 -7c0 0 2 0 5 2c3 -2 5 -2 5 -2c0 3 -2 6 -5 7z" />
+              <path d="M9 6l3 3" />
+            </svg>
+          </div>
+          <h1 class="login-title">
+            {{ submitLabel }} Sage
+          </h1>
+          <p class="login-subtitle">
+            智能助手平台
+          </p>
         </div>
-        <div v-if="isRegister" class="form-group">
-          <label>昵称</label>
-          <input v-model="nickname" type="text" placeholder="显示名称（可选）" />
-        </div>
-        <div class="form-group">
-          <label>密码</label>
-          <input v-model="password" type="password" placeholder="请输入密码" autocomplete="current-password" required />
+      </template>
+
+      <form
+        class="login-form"
+        @submit.prevent="handleSubmit"
+      >
+        <div class="login-field">
+          <label :for="usernameId">用户名</label>
+          <Input
+            :id="usernameId"
+            v-model="username"
+            type="text"
+            placeholder="请输入用户名"
+            autocomplete="username"
+            :invalid="!!error"
+            required
+          />
         </div>
 
-        <div v-if="error" class="login-error">{{ error }}</div>
+        <div
+          v-if="isRegister"
+          class="login-field"
+        >
+          <label :for="nicknameId">
+            昵称
+            <span class="login-field__hint">可选</span>
+          </label>
+          <Input
+            :id="nicknameId"
+            v-model="nickname"
+            type="text"
+            placeholder="显示名称(可选)"
+          />
+        </div>
 
-        <button type="submit" class="login-btn" :disabled="isLoading">
-          {{ isLoading ? '处理中...' : (isRegister ? '注册' : '登录') }}
-        </button>
+        <div class="login-field">
+          <label :for="passwordId">密码</label>
+          <Input
+            :id="passwordId"
+            v-model="password"
+            type="password"
+            placeholder="请输入密码"
+            autocomplete="current-password"
+            :invalid="!!error"
+            required
+          />
+        </div>
+
+        <Alert
+          v-if="error"
+          variant="error"
+          :title="isRegister ? '注册失败' : '登录失败'"
+        >
+          {{ error }}
+        </Alert>
+
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          block
+          :loading="isLoading"
+        >
+          {{ isLoading ? '处理中…' : submitLabel }}
+        </Button>
       </form>
 
-      <div class="login-footer">
-        <button class="toggle-btn" @click="toggleMode">
-          {{ isRegister ? '已有账号？登录' : '没有账号？注册' }}
+      <template #footer>
+        <button
+          type="button"
+          class="login-toggle"
+          @click="toggleMode"
+        >
+          {{ isRegister ? '已有账号?登录' : '没有账号?注册' }}
         </button>
-      </div>
-    </div>
+      </template>
+    </Card>
   </div>
 </template>
 
 <style lang="scss" scoped>
-.login-view { display: flex; align-items: center; justify-content: center; min-height: 100%; }
-
-.login-card { width: 100%; max-width: 400px; padding: var(--space-3xl); background: var(--sage-surface); border: 1px solid var(--sage-surface-active); border-radius: var(--radius-xl); text-align: center;
-  .login-icon { font-size: 48px; margin-bottom: var(--space-lg); }
-  h2 { margin: 0; font-size: var(--text-2xl); }
-  .login-subtitle { color: var(--sage-text-tertiary); margin: var(--space-sm) 0 var(--space-xl); font-size: var(--text-sm); }
+/* Login 是全屏 standalone 路由,不在 AppLayout 里,所以这里保留最小化的居中壳。
+   卡内所有视觉细节(背景 / 边框 / 圆角 / 字号 / 间距)由 Card 原语 + token 负责。 */
+.login-view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--space-lg);
+  background: var(--color-bg-app);
 }
 
-.form-group { text-align: left; margin-bottom: var(--space-md);
-  label { display: block; font-size: var(--text-sm); color: var(--sage-text-secondary); margin-bottom: var(--space-xs); }
-  input { width: 100%; padding: var(--space-sm) var(--space-md); background: var(--sage-surface-hover); border: 1px solid var(--sage-surface-active); border-radius: var(--radius-md); color: var(--sage-text-primary); font-size: var(--text-base);
-    &:focus { outline: none; border-color: var(--sage-accent); }
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  text-align: center;
+}
+
+.login-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.login-icon {
+  color: var(--color-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+}
+
+.login-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: var(--font-semibold);
+  letter-spacing: var(--tracking-tight);
+  color: var(--color-text-heading);
+}
+
+.login-subtitle {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.login-field {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+
+  label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    font-size: var(--text-sm);
+    font-weight: var(--font-medium);
+    color: var(--color-text-secondary);
+  }
+
+  &__hint {
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+    font-weight: var(--font-regular);
   }
 }
 
-.login-error { color: var(--sage-error); font-size: var(--text-sm); margin-bottom: var(--space-md); }
+.login-toggle {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--color-accent);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: transparent;
+  transition: text-decoration-color var(--transition-fast);
 
-.login-btn { width: 100%; padding: var(--space-md); background: var(--sage-accent); color: white; border-radius: var(--radius-md); font-size: var(--text-base); font-weight: var(--font-semibold); cursor: pointer; transition: background var(--transition-fast);
-  &:hover:not(:disabled) { background: var(--sage-accent-light); }
-  &:disabled { opacity: 0.6; cursor: not-allowed; }
-}
-
-.login-footer { margin-top: var(--space-lg); }
-.toggle-btn { background: none; color: var(--sage-accent-light); font-size: var(--text-sm); cursor: pointer;
-  &:hover { text-decoration: underline; }
+  &:hover {
+    text-decoration-color: var(--color-accent);
+  }
 }
 </style>

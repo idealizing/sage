@@ -137,7 +137,7 @@ test('list tab: row click opens detail drawer with edit affordance', async ({ pa
 })
 
 test('list tab: edit + save sends PATCH and updates inline', async ({ page }) => {
-  let patchPayload: any = null
+  let patchPayload = null
   await page.route('**/sage/api/v1/memories**', async r => {
     if (r.request().method() === 'GET') {
       await r.fulfill({

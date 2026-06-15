@@ -26,8 +26,8 @@ Citations:
 """
 import asyncio
 import json
+import logging
 import time
-import traceback
 import uuid as _uuid
 from typing import Any, AsyncIterator, Dict, List, Optional
 
@@ -49,6 +49,7 @@ from sage.modules.knowledge.services.principal import Principal
 from sage.modules.mcp.mcp_manager import mcp_manager
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _serialize_event(payload: Dict[str, Any]) -> bytes:
@@ -101,7 +102,7 @@ async def _record_search_log(
             )
     except Exception as e:
         # Logging failure is non-fatal — keep stream alive.
-        print(f"[rag_search_logs] record failed: {e}")
+        logger.warning("[rag_search_logs] record failed: %s", e)
 
 
 @router.post("/completions/stream")
@@ -145,7 +146,6 @@ async def chat_stream_endpoint(
             mcp_names=mcp_names,
             user_id=user_id,
             rag_tool=rag_tool,
-            use_checkpointer=False,
         )
 
         # 5. Load recent history → prepend to inputs
@@ -185,7 +185,7 @@ async def chat_stream_endpoint(
                 )
             except Exception as e:
                 # If we can't persist user message, abort with error.
-                print(f"[message_store] save_user_message failed: {e}")
+                logger.exception("[message_store] save_user_message failed: %s", e)
                 yield _serialize_event({
                     "type": "error",
                     "message": f"failed to save user message: {str(e)[:300]}",
@@ -202,9 +202,7 @@ async def chat_stream_endpoint(
                     inputs, config={}, version="v2"
                 ):
                     if await fastapi_request.is_disconnected():
-                        print(
-                            f"[chat] client disconnected (session={session_id})"
-                        )
+                        logger.info("[chat] client disconnected (session=%s)", session_id)
                         # Don't persist assistant; just stop.
                         return
 
@@ -262,7 +260,7 @@ async def chat_stream_endpoint(
                         tool_calls=tool_calls_log,
                     )
                 except Exception as e:
-                    print(f"[message_store] save_assistant_message failed: {e}")
+                    logger.exception("[message_store] save_assistant_message failed: %s", e)
                     rag_error = f"failed to persist assistant: {str(e)[:200]}"
 
                 # Log retrieval activity.
@@ -281,11 +279,10 @@ async def chat_stream_endpoint(
 
             except asyncio.CancelledError:
                 # Client abort — don't persist partial assistant.
-                print(f"[chat] cancelled (session={session_id})")
+                logger.info("[chat] cancelled (session=%s)", session_id)
                 return
             except Exception as e:
-                print("====== ❌ stream execution error ======")
-                traceback.print_exc()
+                logger.exception("stream execution error")
                 yield _serialize_event({
                     "type": "error",
                     "message": str(e)[:500],
@@ -305,6 +302,5 @@ async def chat_stream_endpoint(
     except HTTPException:
         raise
     except Exception as e:
-        print("====== ❌ chat stream init error ======")
-        traceback.print_exc()
+        logger.exception("chat stream init error")
         raise HTTPException(status_code=500, detail=f"stream init failed: {str(e)[:200]}")

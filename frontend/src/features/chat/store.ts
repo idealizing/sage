@@ -5,6 +5,7 @@ import {
   fetchSessionMessages,
   fetchDeleteSession,
   fetchSendMessageStream,
+  type ChatMessageItem,
   type Citation as ApiCitation,
 } from '@/features/chat/api'
 
@@ -12,7 +13,7 @@ export type Citation = ApiCitation
 
 export interface ToolCall {
   tool: string
-  input?: any
+  input?: Record<string, unknown>
   output?: string
 }
 
@@ -34,6 +35,41 @@ export interface Session {
   createdAt: string
   updatedAt: string
   messages: Message[]
+}
+
+/**
+ * Thrown by selectSession when neither the local store nor the backend has
+ * the requested session. Callers (e.g. ChatView on URL hydration) catch this
+ * to clear the dangling ?sessionId query parameter.
+ */
+export class SessionNotFoundError extends Error {
+  constructor(public sessionId: string) {
+    super(`Session ${sessionId} not found`)
+    this.name = 'SessionNotFoundError'
+  }
+}
+
+/** Map backend ChatMessageItem[] → internal Message[], extracting image URLs. */
+function normalizeMessages(list: ChatMessageItem[]): Message[] {
+  const imgRegex = /\[图片\d+\]:\s*(https?:\/\S+)/g
+  return list
+    .filter((m): m is ChatMessageItem & { role: 'user' | 'assistant' } =>
+      m.role === 'user' || m.role === 'assistant')
+    .map(m => {
+      const images: string[] = []
+      let match: RegExpExecArray | null
+      imgRegex.lastIndex = 0
+      while ((match = imgRegex.exec(m.content || '')) !== null) {
+        images.push(match[1])
+      }
+      return {
+        id: m.id || `msg-${Math.random()}`,
+        role: m.role,
+        content: m.content,
+        images: images.length > 0 ? images : undefined,
+        createdAt: m.time || new Date().toISOString()
+      }
+    })
 }
 
 function genId(): string {
@@ -63,15 +99,34 @@ export const useChatStore = defineStore('chat', () => {
     try {
       const res = await fetchSessions(workspaceId)
       const list = res.sessions || []
-      sessions.value = list.map(s => ({
-        id: s.id,
-        title: s.title || `会话 ${s.id.slice(0, 8)}`,
-        message_count: s.message_count,
-        latest_time: s.latest_time,
-        createdAt: s.latest_time || new Date().toISOString(),
-        updatedAt: s.latest_time || new Date().toISOString(),
-        messages: []
-      }))
+
+      // 保留已经加载过的消息,避免后续 fetchSessionsList 把当前
+      // 会话的消息(空数组)整体覆盖掉,造成"刷新后会话丢失"。
+      const previousById = new Map(sessions.value.map(s => [s.id, s]))
+      const next = list.map(s => {
+        const prev = previousById.get(s.session_id)
+        return {
+          id: s.session_id,
+          title: s.title || `会话 ${s.session_id.slice(0, 8)}`,
+          message_count: s.message_count,
+          latest_time: s.latest_time,
+          createdAt: s.latest_time || new Date().toISOString(),
+          updatedAt: s.latest_time || new Date().toISOString(),
+          // 只在之前没有消息时才用空数组,避免覆盖当前打开的会话
+          messages: prev?.messages?.length ? prev.messages : [],
+        }
+      })
+      // 当前打开的会话排到第一位,便于侧栏视觉锁定
+      if (currentSessionId.value) {
+        const i = next.findIndex(s => s.id === currentSessionId.value)
+        if (i > 0) {
+          const [active] = next.splice(i, 1)
+          next.unshift(active)
+        }
+      }
+      sessions.value = next
+    } catch (e) {
+      console.error('[chat] fetchSessions failed:', e)
     } finally {
       isLoading.value = false
     }
@@ -97,31 +152,41 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function selectSession(id: string, workspaceId: string) {
-    currentSessionId.value = id
+    // 1. 本地命中:只 load messages 如果还没加载(常见路径,无网络调用)
     const idx = sessions.value.findIndex(s => s.id === id)
-    if (idx === -1) return
-    if (sessions.value[idx].messages.length > 0) return
+    if (idx !== -1) {
+      currentSessionId.value = id
+      if (sessions.value[idx].messages.length > 0) return
+      try {
+        const res = await fetchSessionMessages(id, workspaceId)
+        sessions.value[idx].messages = normalizeMessages(res.messages || [])
+      } catch (e) {
+        // 不再静默 — 把失败冒泡出去,让 ChatView 给出 toast 提示
+        throw new SessionNotFoundError(id)
+      }
+      return
+    }
+
+    // 2. 本地未命中:可能是 URL 深链 / 切 workspace 之前的旧 session /
+    //    或悬空 ?sessionId。需要去后端验证一下。
     try {
       const res = await fetchSessionMessages(id, workspaceId)
       const list = res.messages || []
-      sessions.value[idx].messages = list
-        .filter((m: any) => m.role === 'user' || m.role === 'assistant')
-        .map((m: any) => {
-          const imgRegex = /\[图片\d+\]:\s*(https?:\/\S+)/g
-          const images: string[] = []
-          let match: RegExpExecArray | null
-          while ((match = imgRegex.exec(m.content || '')) !== null) {
-            images.push(match[1])
-          }
-          return {
-            id: m.id || `msg-${Math.random()}`,
-            role: m.role,
-            content: m.content,
-            images: images.length > 0 ? images : undefined,
-            createdAt: m.time || new Date().toISOString()
-          }
-        })
-    } catch {}
+      // 后端真有的 session(可能 0 条消息):synthesize shell 注入列表
+      const shell: Session = {
+        id,
+        title: '新会话',   // 与 newSession 对齐,sendMessage 时会被首条消息改写
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messages: normalizeMessages(list)
+      }
+      sessions.value.unshift(shell)
+      currentSessionId.value = id
+    } catch (e) {
+      // 404 / 5xx / 网络错误 → 抛 SessionNotFoundError 让 ChatView 清 URL
+      currentSessionId.value = null
+      throw new SessionNotFoundError(id)
+    }
   }
 
   async function deleteSession(id: string, workspaceId: string) {
@@ -220,19 +285,23 @@ export const useChatStore = defineStore('chat', () => {
               assistantMessage.content += '\n\n[错误] ' + (parsed.message || '生成中断')
               session.messages[msgIdx] = { ...assistantMessage }
             }
-          } catch {}
+          } catch (e) {
+            // 单条 SSE 帧解析失败:不影响整条流,只 log。
+            // 后端单帧坏掉不该让整条消息停止渲染。
+            console.warn('[chat] SSE frame parse error', e, data)
+          }
         }
       }
 
       session.updatedAt = new Date().toISOString()
       return assistantMessage
-    } catch (error: any) {
-      if (error.name === 'AbortError' || error.name === 'CanceledError') {
+    } catch (error: unknown) {
+      if (error instanceof Error && (error.name === 'AbortError' || error.name === 'CanceledError')) {
         assistantMessage.content += '\n\n[已停止]'
         session.messages[msgIdx] = { ...assistantMessage }
         return null
       }
-      const errMsg = error.message || '请求失败'
+      const errMsg = error instanceof Error ? error.message : '请求失败'
       assistantMessage.content = `[错误] ${errMsg}`
       session.messages[msgIdx] = { ...assistantMessage }
       throw error
