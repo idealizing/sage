@@ -27,6 +27,8 @@ var/
 *.log
 
 # Generated reports and diagnostics
+frontend/*.mjs
+.claude/
 performance/reports/*
 !performance/reports/.gitkeep
 frontend/test-results/

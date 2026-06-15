@@ -36,7 +36,7 @@ deploy/systemd/            sage-api.service, sage-worker.service — production 
 docs/                      adr/, architecture/, operations/, archive/
 scripts/                   start.sh / stop.sh / smoke/ (tiered smoke runner)
 performance/               httpx/SSE load-test scripts + isolation checks
-artifacts/screenshots/     One-off dev artefacts; many `frontend/*.mjs` files at the repo root are dev scratch from the rc.1 redesign
+artifacts/screenshots/     One-off dev artefacts from the rc.1 redesign
 ```
 
 ## Development
@@ -171,4 +171,3 @@ Use `scripts/start.sh` / `scripts/stop.sh` on the host to manage both units toge
 - **`cos-python-sdk-v5` is async-only**; the worker awaits `cos_storage.download_bytes(...)` and `cos_storage.delete(...)`. Don't wrap those in `asyncio.run` or you'll deadlock under load.
 - **`embedding_service.vector_to_db_format`** writes pgvector halfvec literals like `[0.1,0.2,…]`. If you change the format, also change `worker.py`'s `INSERT INTO rag_chunks_new (… embedding …)` SQL parameter — the value goes through psycopg's parameter substitution, not a string-concat into SQL.
 - **No CI lint enforcement**: ruff/pyright configs are not in the repo. `frontend/eslint.config.js` exists for local use. `npm run lint` and `npm run typecheck` are the only automated checks; both are local-only.
-- **Many `frontend/*.mjs` files at the repo root** are dev scratch from the rc.1 redesign (Playwright probes, screenshot helpers). Also `artifacts/screenshots/` contains one-off dev artefacts. Don't treat these as load-bearing. The production frontend is what `npm run build` produces into `frontend/dist/`, served by `blog-nginx` from a bind-mount.

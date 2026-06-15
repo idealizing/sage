@@ -29,6 +29,8 @@
 
 - `backend/src/sage/core/checkpoint.py` — LangGraph checkpointer 不再使用，会话历史由 `chat_messages` 表管理。
 - `frontend/src/features/knowledge/components/KBActionMenu.vue` — 已迁移到 KBCard 内联操作。
+- `.claude/sage-screenshot-capability/` — rc.1 截图比对技能，开发期产物，对生产无意义。
+- `frontend/*.mjs` (22 个文件) — rc.1 Playwright 探针/截图/断言脚本，硬编码本地路径，已加入 `.gitignore`。
 
 ### Changed
 
