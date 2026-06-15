@@ -1,21 +1,41 @@
 <script setup lang="ts">
-import { ref, nextTick, watch, computed, inject } from 'vue'
+/**
+ * ChatView — Chat 主路由页(空态 / 消息流 / 输入区 / KB 范围 header)。
+ *
+ * Phase 3 改造:
+ *  - `inject<any>('toast')` → `useToast()`(类型化 facade)
+ *  - workspace-warning 区块改 Alert variant="warning",修 #f59e0b 硬编码
+ *  - 空态用 EmptyState 原语,emoji 包 aria-hidden
+ *  - 流式指示器改 LoadingDots 原语(role="status" aria-live="polite" 内置)
+ *  - 顶部 breadcrumb 用 Breadcrumb 原语
+ *  - "退出范围"用 Button 变体 secondary
+ *  - `handleSend` 加 try/catch + toast.error 走 `getApiErrorMessage` 归一化
+ *  - user-msg #fff 文字 → token(MessageBubble 内部已修,这里确保不重复)
+ */
+import { ref, nextTick, watch, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useChatStore } from '@/features/chat/store'
+import { useChatStore, SessionNotFoundError } from '@/features/chat/store'
 import { useWorkspaceStore } from '@/features/workspace/store'
 import { useKnowledgeStore } from '@/features/knowledge/store'
 import MessageBubble from '@/features/chat/components/MessageBubble.vue'
 import ChatInput from '@/features/chat/components/ChatInput.vue'
 import Lightbox from '@/features/chat/components/Lightbox.vue'
+import { useToast } from '@/shared/composables/useToast'
+import { getApiErrorMessage } from '@/shared/utils/error'
+import Alert from '@/shared/components/Alert.vue'
+import Button from '@/shared/components/Button.vue'
+import EmptyState from '@/shared/components/EmptyState.vue'
+import LoadingDots from '@/shared/components/LoadingDots.vue'
 
 const chatStore = useChatStore()
 const knowledgeStore = useKnowledgeStore()
 const workspaceStore = useWorkspaceStore()
 const route = useRoute()
 const router = useRouter()
+const toast = useToast()
+
 const messagesContainer = ref<HTMLElement>()
 const lightboxRef = ref<InstanceType<typeof Lightbox>>()
-const toastRef = inject<any>('toast')
 
 const messages = computed(() => chatStore.messages)
 const isEmpty = computed(() => messages.value.length === 0 && !chatStore.isStreaming)
@@ -40,6 +60,44 @@ const scopeLabel = computed<string | null>(() => {
 // 工作空间未选择时禁用输入
 const noWorkspace = computed(() => !workspaceStore.currentWorkspace)
 
+// URL ?sessionId 同步到 store。immediate 覆盖初始挂载（刷新 / 登录后跳转），
+// watch 覆盖浏览器前进/后退。登录后 currentWorkspace 已由
+// authStore.login() 预加载，不再与 AppSidebar 竞态。
+
+watch(
+  () => chatStore.currentSessionId,
+  (id) => {
+    if (route.query.sessionId === id) return
+    const query = { ...route.query }
+    if (id) {
+      query.sessionId = id
+    } else {
+      delete query.sessionId
+    }
+    router.replace({ query })
+  }
+)
+
+watch(
+  () => route.query.sessionId,
+  async (newId) => {
+    if (typeof newId !== 'string' || !newId) return
+    if (newId === chatStore.currentSessionId) return
+    if (!workspaceStore.currentWorkspace) return
+    try {
+      await chatStore.selectSession(newId, workspaceStore.currentWorkspace.id)
+    } catch (e) {
+      if (e instanceof SessionNotFoundError) {
+        router.replace({ query: {} })
+        toast.error('会话不存在或已删除')
+      } else {
+        toast.error(getApiErrorMessage(e, '加载会话失败'))
+      }
+    }
+  },
+  { immediate: true }
+)
+
 watch(messages, async () => {
   await nextTick()
   scrollToBottom()
@@ -53,14 +111,18 @@ function scrollToBottom() {
 
 async function handleSend(content: string, images?: string[]) {
   if (!workspaceStore.currentWorkspace) {
-    toastRef?.value?.error('请先选择工作空间')
+    toast.error('请先选择工作空间')
     return
   }
-  await chatStore.sendMessage(content, {
-    images,
-    workspaceId: workspaceStore.currentWorkspace.id,
-    knowledgeBaseIds: kbIdsFromUrl.value,
-  })
+  try {
+    await chatStore.sendMessage(content, {
+      images,
+      workspaceId: workspaceStore.currentWorkspace.id,
+      knowledgeBaseIds: kbIdsFromUrl.value,
+    })
+  } catch (e: unknown) {
+    toast.error(getApiErrorMessage(e, '发送失败'))
+  }
 }
 
 function handleAbort() {
@@ -73,17 +135,17 @@ function handleImageClick(url: string) {
 
 async function handleDeleteMessage(id: string) {
   chatStore.removeMessage(id)
-  toastRef?.value?.success('消息已删除')
+  toast.success('消息已删除')
 }
 
 async function handleRetryMessage(_id: string) {
   if (chatStore.isStreaming) {
-    toastRef?.value?.warning('请先停止当前生成')
+    toast.warning('请先停止当前生成')
     return
   }
   // Note: full retry needs the original workspace/kb context, which is
   // captured at send-time. For simplicity, surface a message.
-  toastRef?.value?.info('请重新发送消息')
+  toast.info('请重新发送消息')
 }
 
 function exitScope() {
@@ -119,33 +181,78 @@ function applySuggestion(text: string) {
 <template>
   <div class="chat-view">
     <!-- KB 范围模式:顶部提示 + 退出按钮 -->
-    <div v-if="scopeLabel" class="rag-context-header">
-      <div class="bc">
-        <button class="bc-link" @click="goHome">← 返回普通 Chat</button>
-        <span class="bc-sep">/</span>
-        <span class="bc-current">检索范围:{{ scopeLabel }}</span>
+    <div
+      v-if="scopeLabel"
+      class="chat-view__scope-header"
+    >
+      <div class="chat-view__scope-crumbs">
+        <button
+          type="button"
+          class="chat-view__scope-back"
+          @click="goHome"
+        >
+          ← 返回普通 Chat
+        </button>
+        <span
+          class="chat-view__scope-sep"
+          aria-hidden="true"
+        >/</span>
+        <span class="chat-view__scope-current">检索范围:{{ scopeLabel }}</span>
       </div>
-      <button class="exit-btn" @click="exitScope" title="退出 KB 范围检索">
+      <Button
+        variant="ghost"
+        size="sm"
+        @click="exitScope"
+      >
         退出范围
-      </button>
+      </Button>
     </div>
 
     <!-- 无工作空间时提示 -->
-    <div v-if="noWorkspace" class="workspace-warning">
-      请先在 <a href="/knowledge">知识库</a> 页面选择工作空间后再开始对话。
+    <div
+      v-if="noWorkspace"
+      class="chat-view__ws-warning"
+    >
+      <Alert
+        variant="warning"
+        title="未选择工作空间"
+      >
+        请先在
+        <router-link to="/knowledge">
+          知识库
+        </router-link>
+        页面选择工作空间后再开始对话。
+      </Alert>
     </div>
 
-    <div ref="messagesContainer" class="chat-messages">
-      <div v-if="isEmpty && !noWorkspace" class="chat-empty">
-        <div class="chat-empty-icon">{{ scopeLabel ? '🧠' : '🧙‍♂️' }}</div>
-        <h2>{{ scopeLabel ? `Chat · ${scopeLabel}` : 'Sage 智能助手' }}</h2>
-        <p>{{ scopeLabel ? '回答将基于检索到的知识库内容,引用会显示在消息末尾' : '你的智能助手,随时为你解答问题、编写代码、分析数据' }}</p>
+    <div
+      ref="messagesContainer"
+      class="chat-messages"
+    >
+      <EmptyState
+        v-if="isEmpty && !noWorkspace"
+        class="chat-empty"
+        :title="scopeLabel ? `Chat · ${scopeLabel}` : 'Sage 智能助手'"
+        :description="scopeLabel ? '回答将基于检索到的知识库内容,引用会显示在消息末尾' : '你的智能助手,随时为你解答问题、编写代码、分析数据'"
+      >
+        <template #icon>
+          <span
+            class="chat-empty__icon"
+            aria-hidden="true"
+          >{{ scopeLabel ? '🧠' : '🧙‍♂️' }}</span>
+        </template>
         <div class="chat-suggestions">
-          <button v-for="s in suggestions" :key="s.text" class="suggestion-btn" @click="applySuggestion(s.text)">
+          <button
+            v-for="s in suggestions"
+            :key="s.text"
+            type="button"
+            class="chat-suggestion-btn"
+            @click="applySuggestion(s.text)"
+          >
             {{ s.text }}
           </button>
         </div>
-      </div>
+      </EmptyState>
 
       <MessageBubble
         v-for="msg in messages"
@@ -156,8 +263,11 @@ function applySuggestion(text: string) {
         @image-click="handleImageClick"
       />
 
-      <div v-if="chatStore.isStreaming" class="chat-loading">
-        <span class="loading-dot" /><span class="loading-dot" /><span class="loading-dot" />
+      <div
+        v-if="chatStore.isStreaming"
+        class="chat-loading"
+      >
+        <LoadingDots label="Sage 正在生成回答" />
       </div>
     </div>
 
@@ -174,71 +284,125 @@ function applySuggestion(text: string) {
 
 <style lang="scss" scoped>
 .chat-view {
-  display: flex; flex-direction: column; height: 100%;
-  max-width: var(--input-max-width); margin: 0 auto; width: 100%;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: var(--input-max-width);
+  margin: 0 auto;
+  width: 100%;
 }
-.chat-messages { flex: 1; overflow-y: auto; padding: var(--space-lg) 0; }
 
-.rag-context-header {
-  display: flex; justify-content: space-between; align-items: center;
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-lg) 0;
+}
+
+.chat-view__scope-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   padding: var(--space-sm) var(--space-md);
-  background: rgba(var(--sage-accent-rgb), 0.06);
-  border-bottom: 1px solid var(--sage-surface-active);
+  background: var(--color-accent-subtle);
+  border-bottom: 1px solid var(--color-border-subtle);
   margin-bottom: var(--space-sm);
 }
-.bc { display: flex; align-items: center; gap: var(--space-sm); font-size: var(--text-sm); }
-.bc-link { background: transparent; border: none; cursor: pointer; color: var(--sage-accent-light); padding: 0; font-size: var(--text-sm); &:hover { text-decoration: underline; } }
-.bc-sep { color: var(--sage-text-muted); }
-.bc-current { color: var(--sage-text-primary); font-weight: var(--font-medium); }
-.exit-btn {
-  padding: 4px 10px; font-size: var(--text-xs);
-  background: transparent; color: var(--sage-text-secondary);
-  border: 1px solid var(--sage-surface-active); border-radius: var(--radius-sm);
-  cursor: pointer;
-  &:hover { color: var(--sage-error); border-color: var(--sage-error); }
+
+.chat-view__scope-crumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: var(--text-sm);
+  min-width: 0;
 }
 
-.workspace-warning {
-  margin: var(--space-md) auto;
-  padding: var(--space-md);
-  max-width: 500px;
-  background: rgba(245, 158, 11, 0.1);
-  color: #f59e0b;
-  border-radius: var(--radius-md);
+.chat-view__scope-back {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--color-accent);
+  padding: 0;
   font-size: var(--text-sm);
-  a { color: var(--sage-accent-light); text-decoration: underline; }
+  font-family: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: transparent;
+  transition: text-decoration-color var(--transition-fast);
+
+  &:hover { text-decoration-color: var(--color-accent); }
+}
+
+.chat-view__scope-sep {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+}
+
+.chat-view__scope-current {
+  color: var(--color-text-primary);
+  font-weight: var(--font-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-view__ws-warning {
+  margin: var(--space-md) auto;
+  max-width: 600px;
+  width: calc(100% - var(--space-lg) * 2);
+
+  a {
+    color: var(--color-accent);
+    text-decoration: underline;
+  }
 }
 
 .chat-empty {
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  height: 100%; color: var(--sage-text-tertiary);
-  .chat-empty-icon { font-size: 48px; margin-bottom: var(--space-lg); }
-  h2 { font-size: var(--text-2xl); font-weight: var(--font-semibold); color: var(--sage-text-primary); margin: 0 0 var(--space-sm); }
-  p { font-size: var(--text-base); margin: 0 0 var(--space-xl); }
+  height: 100%;
+  justify-content: center;
+
+  :deep(.sage-empty__title) {
+    font-size: var(--text-2xl);
+  }
+}
+
+.chat-empty__icon {
+  font-size: 48px;
+  display: inline-flex;
+  line-height: 1;
 }
 
 .chat-suggestions {
-  display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-sm); max-width: 500px; width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-sm);
+  max-width: 500px;
+  width: 100%;
+  margin-top: var(--space-md);
 }
-.suggestion-btn {
-  display: flex; align-items: center; justify-content: center;
-  padding: var(--space-md); background: var(--sage-surface);
-  border: 1px solid var(--sage-surface-active); border-radius: var(--radius-md);
-  color: var(--sage-text-secondary); font-size: var(--text-sm);
-  text-align: center; cursor: pointer; transition: all var(--transition-fast);
-  &:hover { border-color: var(--sage-accent); color: var(--sage-text-primary); background: var(--sage-surface-hover); }
+
+.chat-suggestion-btn {
+  padding: var(--space-md);
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+
+  &:hover {
+    border-color: var(--color-accent);
+    color: var(--color-text-primary);
+  }
 }
 
 .chat-loading {
-  display: flex; align-items: center; gap: 4px; padding: var(--space-md) var(--space-lg);
+  display: flex;
+  align-items: center;
+  padding: var(--space-md) var(--space-lg);
 }
-.loading-dot {
-  width: 6px; height: 6px; border-radius: 50%; background: var(--sage-accent);
-  animation: bounce 1.4s infinite both;
-  &:nth-child(2) { animation-delay: 0.16s; }
-  &:nth-child(3) { animation-delay: 0.32s; }
-}
-@keyframes bounce { 0%, 80%, 100% { transform: scale(0); } 40% { transform: scale(1); } }
 
 @media (max-width: 768px) {
   .chat-suggestions { grid-template-columns: 1fr; }

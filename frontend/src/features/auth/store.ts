@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { fetchLogin, fetchRegister, fetchMe, fetchLogout } from '@/features/auth/api'
 import { setToken, clearToken, getToken } from '@/shared/request/shared'
+import { useWorkspaceStore } from '@/features/workspace/store'
+import { getApiErrorMessage } from '@/shared/utils/error'
 
 export type User = {
   id: string
@@ -35,9 +37,13 @@ export const useAuthStore = defineStore('auth', () => {
       token.value = res.access_token
       setToken(res.access_token)
       await fetchUser()
+      // 预加载工作空间，确保登录完成后 ChatView 挂载时 currentWorkspace 已就绪，
+      // 避免 ChatView 因 currentWorkspace 为 null 而丢弃 ?sessionId URL 参数。
+      const workspace = useWorkspaceStore()
+      await workspace.fetchWorkspaces().catch(() => {})
       return { success: true }
-    } catch (e: any) {
-      return { success: false, error: e.message || '登录失败' }
+    } catch (e: unknown) {
+      return { success: false, error: getApiErrorMessage(e, '登录失败') }
     } finally {
       isLoading.value = false
     }
@@ -48,8 +54,8 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await fetchRegister(username, password, display_name || username)
       return await login(username, password)
-    } catch (e: any) {
-      return { success: false, error: e.message || '注册失败' }
+    } catch (e: unknown) {
+      return { success: false, error: getApiErrorMessage(e, '注册失败') }
     } finally {
       isLoading.value = false
     }
@@ -60,6 +66,12 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = null
     user.value = null
     clearToken()
+
+    // 防止共享设备 / 浏览器场景下,前一个用户的工作空间残留泄露给新用户
+    // (workspaces / currentWorkspace 内存 + localStorage['sage_current_workspace'])。
+    const workspace = useWorkspaceStore()
+    workspace.$reset()
+    localStorage.removeItem('sage_current_workspace')
   }
 
   async function fetchUser() {
