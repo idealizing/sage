@@ -95,10 +95,9 @@ def create_app() -> FastAPI:
     app.include_router(search_router, prefix="/api/v1/rag", tags=["RAG检索"])
     app.include_router(statistics_router, prefix="/api/v1/rag", tags=["统计"])
 
-    # Sage MCP Server — exposes Knowledge & Memory as MCP tools at /mcp.
-    # External agents connect here with ``Authorization: Bearer sage_xxx``.
-    # The protocol endpoint is mounted as a sub-app at the FastAPI root; the
-    # sub-app's inner route is at /mcp (see ``mcp_server/server.py``).
+    # Sage MCP Server — exposes Knowledge & Memory as MCP tools.
+    # External agents connect at https://lizhiqi.site/sage/mcp
+    # (nginx strips /sage → API receives /mcp → streamable_http_path /mcp).
     app.mount("/", build_mcp_subapp())
 
     @app.get("/", tags=["健康检查"])

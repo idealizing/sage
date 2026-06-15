@@ -17,11 +17,11 @@ from sage.modules.mcp_server.server import mcp as _mcp_server
 
 
 def build_mcp_subapp() -> Starlette:
-    """Build a Starlette sub-app exposing the MCP protocol at ``/mcp``.
+    """Build a Starlette sub-app exposing the MCP protocol.
 
-    The sub-app has no lifespan of its own; the parent app's lifespan drives
-    ``_mcp_server._session_manager.run()``. Mount at root (``app.mount('/', ...)``)
-    — the inner route at ``/mcp`` is what the public URL becomes.
+    Mounted at the FastAPI root; nginx strips the ``/sage`` prefix so the
+    Sage API receives ``/mcp`` which matches ``streamable_http_path``.
+    External agents connect at ``https://lizhiqi.site/sage/mcp``.
     """
     inner = _mcp_server.streamable_http_app()
     return Starlette(routes=[Mount("/", app=inner)])

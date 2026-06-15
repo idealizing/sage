@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 from sage.modules.knowledge.services.knowledge_service import (
     ResourceNotFound,
@@ -50,22 +51,29 @@ from sage.modules.mcp_server.auth import (
 )
 from sage.modules.memory.memory_service import memory_service
 
-# streamable_http_path='/mcp' aligns the inner route with the mount path.
-# See mount.py for why we mount at the FastAPI root instead of /mcp.
+# streamable_http_path='/sage/mcp' — full path as received from nginx.
+# nginx proxies /sage/mcp without rewrite to avoid 421 issues.
 mcp = FastMCP(
     "sage",
-    streamable_http_path="/mcp",
+    streamable_http_path="/sage/mcp",
     # ``auth=`` enables the BearerAuthBackend + AuthContextMiddleware so the
     # TokenVerifier runs on EVERY request (not just tool calls). The
     # issuer_url / resource_server_url values are placeholders — we run
     # as a Resource Server only, with a custom verifier that doesn't
     # consult an external OAuth issuer.
     auth={
-        "issuer_url": "https://sage.local/auth",
-        "resource_server_url": "https://sage.local/mcp",
+        "issuer_url": "https://lizhiqi.site/sage",
+        "resource_server_url": "https://lizhiqi.site/sage/mcp",
         "required_scopes": [],
     },
     token_verifier=SageApiKeyVerifier(),
+    # DNS rebinding protection — allow the production domain.
+    # FastMCP defaults to localhost-only when host="127.0.0.1";
+    # we run behind nginx on 0.0.0.0 so we must list lizhiqi.site.
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["lizhiqi.site", "127.0.0.1:*", "localhost:*"],
+    ),
 )
 
 
