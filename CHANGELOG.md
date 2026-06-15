@@ -10,6 +10,33 @@
 - **chat_messages schema drift** — production schema has `workspace_id`, `user_id`, and `citations` (`uuid[]`) columns that are `NOT NULL`. `citation_service.save_message` now requires those parameters and inlines the citation chunk_id array; the standalone `citations` table is no longer written from this service.
 - **`format_citations_for_response`** returns `List[Dict]` (not `Dict`), and no longer runs N+1 `SELECT filename FROM documents` queries — it batches into a single `WHERE id = ANY(...)`.
 
+### Fixed (Frontend)
+
+- **登录后旧会话无法加载 (race condition).** `ChatView.onMounted` 与 `AppSidebar.onMounted` 同时执行，ChatView 读取 `?sessionId` 时 `currentWorkspace` 仍为 `null`，直接 return 后无代码重新触发会话恢复。修复：`authStore.login()` 成功后预加载 workspace，确保路由跳转前 `currentWorkspace` 已就绪；ChatView 会话恢复合并为单个 `watch({immediate:true})`。
+
+### Added
+
+- **前端共享组件库**: Alert, Avatar, Badge, Breadcrumb, Button, Card, Checkbox, Divider, Drawer, DropdownMenu, EmptyState, IconButton, Input, KbPicker, LoadingDots, Overlay, Pagination, RadioGroup, Select, Skeleton, Spinner, StatusPill, Switch, Tabs, Tag, Textarea, Tooltip 共 30 个原语组件，统一从 `@/shared/components` 导出。
+- **前端共享 composables**: useBreakpoint, useClickOutside, useClipboard, useEscape, useFocusTrap, useMarkdown, useModal, useResizeObserver, useToast，统一从 `@/shared/composables` 导出。
+- **前端共享 utils**: error.ts (getApiErrorMessage), format.ts, labels.ts, parse.ts。
+- **Chat 子组件**: CitationBlock, MarkdownRenderer, MessageActions。
+- **Memory 子组件**: MemoryDetailContent。
+- **后端 services**: auth/services/user_service.py, workspaces/services/workspace_service.py, knowledge/services/kb_service.py。
+- `frontend/eslint.config.js` — flat config for local linting.
+- `frontend/public/fonts/` — Commit Mono + General Sans + Fraunces。
+
+### Removed
+
+- `backend/src/sage/core/checkpoint.py` — LangGraph checkpointer 不再使用，会话历史由 `chat_messages` 表管理。
+- `frontend/src/features/knowledge/components/KBActionMenu.vue` — 已迁移到 KBCard 内联操作。
+
+### Changed
+
+- 后端 auth、workspaces、knowledge_bases API 路由精简重构。
+- 前端全局 UI 重构：CSS 变量 token 化、组件原语化、硬编码色值替换。
+- CLAUDE.md: 修正 `agents/` 模块描述（目录已在 rc.1 移除）、补充 workspace 加载文档、更新 eslint 状态。
+- README.md: 修复损坏的 `[text](artifacts)` 链接。
+
 ### Verified
 
 - `scripts/smoke/05_document_upload.sh` → ready in 2 polls.
