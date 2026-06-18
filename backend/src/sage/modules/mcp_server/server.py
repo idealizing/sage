@@ -269,7 +269,7 @@ async def list_knowledge_bases(
 
 
 # -----------------------------------------------------------------------------
-# Memory tools (4)
+# Memory tools (rc.2:8 个 —— 4 老 + 4 生命周期)
 # -----------------------------------------------------------------------------
 
 @mcp.tool()
@@ -279,7 +279,10 @@ async def search_memory(
     *,
     ctx: Context,
 ) -> List[Dict[str, Any]]:
-    """Search the bound user's memory by semantic / keyword query."""
+    """Search the bound user's active memory by semantic / keyword query.
+
+    Forgotten memories are excluded by design (rc.2 invariant #1).
+    """
     principal = await _principal_from_ctx(ctx)
     records = await memory_service.search(query, principal=principal, limit=limit)
     return [_memory_to_dict(r) for r in records]
@@ -290,26 +293,150 @@ async def save_memory(
     content: str,
     memory_type: str = "fact",
     confidence: float = 0.8,
+    expires_at: Optional[str] = None,
+    expires_in_hours: Optional[float] = None,
+    expires_in_days: Optional[float] = None,
     *,
     ctx: Context,
 ) -> str:
     """Save a memory to the bound user's namespace.
 
+    Temporary memories should set ``expires_in_days`` (or ``expires_in_hours``)
+    to enable automatic forgetting — preferred over computing a UTC ISO
+    string yourself. For permanent memories, leave all expires_* unset.
+
+    For task/goal-style memories, use ``save_goal_memory`` instead.
+
     Args:
         content: the memory content (1-4000 chars recommended)
         memory_type: entity / preference / fact / event
         confidence: 0.0-1.0
+        expires_at: ISO 8601 with timezone, must be in the future
+        expires_in_hours: relative hours (>0)
+        expires_in_days: relative days (>0). The three expires_* are mutually exclusive.
 
     Returns:
-        The new memory's key (use it with delete_memory).
+        The new memory's key (use it with delete_memory or pin_memory).
     """
+    from sage.modules.memory.tools import _resolve_ttl_iso
+
     principal = await _principal_from_ctx(ctx)
+    iso = _resolve_ttl_iso(expires_at, expires_in_hours, expires_in_days)
+    forget_policy = {"kind": "ttl", "expires_at": iso} if iso else None
     return await memory_service.save(
         content,
         principal=principal,
         memory_type=memory_type,
         confidence=confidence,
+        forget_policy=forget_policy,
     )
+
+
+@mcp.tool()
+async def save_goal_memory(
+    content: str,
+    goal_description: str,
+    max_age_days: int = 90,
+    *,
+    ctx: Context,
+) -> str:
+    """Save a goal-type memory (task / plan / reminder).
+
+    The memory is forgotten in two cases:
+    - User/agent calls ``mark_memory_completed(key)`` when the goal is done
+    - ``max_age_days`` is exceeded (fallback to prevent stale goals)
+
+    Args:
+        content: memory content (e.g. "remind user to buy milk")
+        goal_description: completion criterion (e.g. "user purchased milk")
+        max_age_days: fallback TTL in days (>=1, default 90)
+
+    Returns:
+        The new memory's key.
+    """
+    principal = await _principal_from_ctx(ctx)
+    forget_policy = {
+        "kind": "goal",
+        "goal_description": goal_description,
+        "completed": False,
+        "completed_at": None,
+        "max_age_days": max_age_days,
+    }
+    return await memory_service.save(
+        content,
+        principal=principal,
+        memory_type="goal",
+        forget_policy=forget_policy,
+    )
+
+
+@mcp.tool()
+async def mark_memory_completed(
+    key: str,
+    *,
+    ctx: Context,
+) -> str:
+    """Mark a goal memory as completed — immediately removes it from the
+    active retrieval pool (revivable via revive_memory). Goal-type only.
+    """
+    principal = await _principal_from_ctx(ctx)
+    try:
+        result = await memory_service.mark_goal_completed(key, principal=principal)
+    except ValueError as e:
+        return f"failed: {e}"
+    if result is None:
+        return f"memory {key} not found"
+    return f"goal memory {key} completed and forgotten"
+
+
+@mcp.tool()
+async def pin_memory(
+    key: str,
+    *,
+    ctx: Context,
+) -> str:
+    """Pin a memory to exempt it from all auto-forgetting policies."""
+    principal = await _principal_from_ctx(ctx)
+    result = await memory_service.set_pinned(key, principal=principal, pinned=True)
+    if result is None:
+        return f"memory {key} not found"
+    return f"memory {key} pinned"
+
+
+@mcp.tool()
+async def revive_memory(
+    key: str,
+    new_expires_in_days: Optional[float] = None,
+    new_expires_at: Optional[str] = None,
+    clear_policy: bool = False,
+    pin_after_revive: bool = False,
+    *,
+    ctx: Context,
+) -> str:
+    """Revive a forgotten memory.
+
+    For TTL memories, you must pass ONE of:
+    - ``new_expires_in_days`` (recommended) / ``new_expires_at``
+    - ``clear_policy=True``
+    - ``pin_after_revive=True`` (implies clear_policy)
+
+    Goal memories auto-clear ``completed`` and refresh ``created_at``.
+    """
+    principal = await _principal_from_ctx(ctx)
+    try:
+        result = await memory_service.revive(
+            key,
+            principal=principal,
+            new_expires_at=new_expires_at,
+            new_expires_in_days=new_expires_in_days,
+            clear_policy=clear_policy,
+            pin_after_revive=pin_after_revive,
+        )
+    except ValueError as e:
+        return f"failed: {e}"
+    if result is None:
+        return f"memory {key} not found"
+    return f"memory {key} revived"
 
 
 @mcp.tool()
@@ -318,7 +445,7 @@ async def list_memories(
     *,
     ctx: Context,
 ) -> List[Dict[str, Any]]:
-    """List memories in the bound user's namespace, optionally filtered by type."""
+    """List active memories in the bound user's namespace, optionally filtered by type."""
     principal = await _principal_from_ctx(ctx)
     records = await memory_service.list(principal=principal, memory_type=memory_type)
     return [_memory_to_dict(r) for r in records]
@@ -330,7 +457,13 @@ async def delete_memory(
     *,
     ctx: Context,
 ) -> str:
-    """Delete a memory by its key. The bound user can only delete memories in their own namespace."""
+    """Permanently delete a memory (NOT revivable).
+
+    For task completion or "I no longer need this", prefer
+    ``mark_memory_completed`` (goal memories) or revival-aware UI flows.
+    Use ``delete_memory`` only for explicit "permanently erase" requests.
+    The bound user can only delete memories in their own namespace.
+    """
     principal = await _principal_from_ctx(ctx)
     await memory_service.delete(key, principal=principal)
     return f"memory {key} deleted"

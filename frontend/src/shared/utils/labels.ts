@@ -22,6 +22,7 @@ const MEMORY_TYPE_LABEL: Record<MemoryType, string> = {
   fact: '事实',
   entity: '实体',
   event: '事件',
+  goal: '目标',
 }
 
 const MEMORY_SOURCE_LABEL: Record<string, string> = {

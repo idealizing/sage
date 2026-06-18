@@ -194,12 +194,17 @@ async def get_visualization(
     - n_clusters: K-Means 聚类数
     """
     from sage.modules.memory.store import get_store
+    from sage.modules.memory.forget_engine import is_active
 
     store = get_store()
     namespace = _user_ns(current_user["id"])
 
-    # 1. 获取所有记忆
-    memories = await store.asearch(namespace, limit=1000)
+    # 1. 获取所有记忆 + 防御性 lifecycle 过滤
+    # rc.2 invariant #1:即使 forgotten 记忆的 store_vectors 行已被硬删,
+    # 若有遗留(transition 时 vector 删除失败 + 未触达自愈)仍可能出现在
+    # 这里。可视化只展示 active —— 保持与列表 / 检索一致的视图。
+    raw_memories = await store.asearch(namespace, limit=1000)
+    memories = [m for m in raw_memories if is_active(m.value or {})]
 
     if not memories:
         return VisualizationResponse(
@@ -211,13 +216,16 @@ async def get_visualization(
     if len(memories) < 3:
         raise HTTPException(400, "记忆数量不足（至少需要3条）")
 
-    # 2. 获取向量（从 store_vectors 表）
-    vectors = await _get_vectors(store, memories)
+    # 2. 获取向量(配对返回:memories 与 vectors 同步过滤)。
+    # rc.2 修复:新 helper 保证 memories[i] 与 vectors[i] 严格对应,
+    # 即便部分记忆缺 vector 也不会下标错位。
+    memories, vectors = await _get_memory_vector_pairs(memories, namespace)
 
     if vectors is None or len(vectors) == 0:
         raise HTTPException(400, "向量数据不存在，请检查是否启用了 Embedding")
 
-    vectors = np.array(vectors)
+    if len(memories) < 3:
+        raise HTTPException(400, "可用向量记忆数量不足（至少需要3条）")
 
     # 3. 降维
     try:
@@ -298,31 +306,25 @@ async def get_visualization(
 
 @router.get("/stats")
 async def get_memory_stats(current_user: dict = Depends(get_current_user)):
-    """获取记忆统计信息"""
-    from sage.modules.memory.store import get_store
+    """获取记忆统计信息(legacy /memory-viz/stats,保留路径兼容前端)。
 
-    store = get_store()
-    memories = await store.asearch(_user_ns(current_user["id"]), limit=1000)
+    rc.2 收口:复用 ``MemoryService.stats()``,**不再直接扫 store**。
+    这样:
+    - forgotten 记忆不会被错误计入(原实现把所有 store 行都计入)
+    - lazy transition 在统计扫描时被触发(与 /memories/stats 一致)
+    - 返回 shape 与 /memories/stats 一致(``active_total`` /
+      ``forgotten_total`` / ``pinned_count`` 拆分),前端可以放心二选一
+      渐进迁移到新接口
 
-    if not memories:
-        return {"total": 0, "types": {}, "oldest": None, "newest": None}
+    现有调用方应迁移到 ``/api/v1/memories/stats``。本端点保留是
+    backwards-compat shim,等前端完全迁移后可下线。
+    """
+    from sage.modules.knowledge.services.principal import Principal
+    from sage.modules.memory.memory_service import memory_service
 
-    # 按类型统计
-    type_counts = {}
-    for m in memories:
-        t = m.value.get("type", "unknown")
-        type_counts[t] = type_counts.get(t, 0) + 1
-
-    # 时间范围
-    timestamps = [m.value.get("created_at", "") for m in memories if m.value.get("created_at")]
-    timestamps.sort()
-
-    return {
-        "total": len(memories),
-        "types": type_counts,
-        "oldest": timestamps[0] if timestamps else None,
-        "newest": timestamps[-1] if timestamps else None
-    }
+    return await memory_service.stats(
+        principal=Principal.user(current_user["id"], source="web")
+    )
 
 
 @router.delete("/memories/{memory_key:path}")
@@ -357,89 +359,97 @@ async def delete_memory(
 
 # ==================== 辅助函数 ====================
 
-async def _delete_vector(store, memory_key: str):
-    """删除向量数据"""
-    import psycopg
-    from sage.core.settings import settings
+# rc.2:legacy ``_delete_vector(store, memory_key)`` 已删除。
+# 历史上它用 side-channel ``psycopg.AsyncConnection.connect`` + 不带 prefix
+# 的 SQL ``DELETE FROM store_vectors WHERE key = %s``,绕过了共享池且有
+# 跨 namespace 误删风险。所有 vector 删除现在统一走
+# ``MemoryService._delete_vector(ns, key)`` —— 它带 ``(prefix, key)``
+# 复合条件 + 共享 ``pool.connection()``,语义安全。
+
+
+async def _get_memory_vector_pairs(memories, namespace) -> tuple[list, np.ndarray | None]:
+    """按 (prefix, key) 查询向量,返回配对的 (memories, vectors)。
+
+    rc.2 修复(原 ``_get_vectors`` 有两个问题):
+    1. **下标错位**:旧实现先按 memories 顺序取出 vectors(含 None),
+       再 filter 掉 None,结果 ``vectors[i]`` 不再对应 ``memories[i]``。
+       下游 ``points_2d[i]`` 配回 ``memories[i]`` 时位移,可视化标错点。
+    2. **跨 namespace 风险**:旧 SQL ``WHERE key IN (%s,...)`` 不带 prefix,
+       不同用户的同名 key(理论上 UUID4 不冲突,但代码不严谨)会一并取出。
+
+    实现:
+    - 用 ``pool.connection()`` 共享连接池(替代 side-channel 单连)
+    - SQL ``WHERE prefix = %s AND key = ANY(%s)`` 严格按 namespace 限定
+    - 返回 ``(matched_memories, vectors_array)`` 配对,过滤掉无 vector 的
+      记忆,memories 同步剔除
+
+    Args:
+        memories: 来自 ``store.asearch`` 的 Item 列表
+        namespace: 记忆的 namespace 元组(``("memories","user",uid)``)
+
+    Returns:
+        ``(filtered_memories, vectors)``;无可用 vector 时返 ``([], None)``。
+    """
+    from sage.core.database import pool
+
+    if not memories:
+        return [], None
+
+    prefix = ".".join(namespace)
+    keys = [m.key for m in memories]
 
     try:
-        conn = await psycopg.AsyncConnection.connect(settings.database_url)
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(
+                    "SELECT key, embedding FROM store_vectors "
+                    "WHERE prefix = %s AND key = ANY(%s)",
+                    (prefix, keys),
+                )
+                rows = await cur.fetchall()
 
-        async with conn.cursor() as cur:
-            await cur.execute("DELETE FROM store_vectors WHERE key = %s", (memory_key,))
-            await conn.commit()
-
-        await conn.close()
+        key_to_vector: dict[str, list[float]] = {}
+        for key, embedding in rows:
+            if embedding is None:
+                continue
+            try:
+                if isinstance(embedding, str):
+                    # pgvector 字符串格式: "[x,y,z]" / "<x,y,z>" / "{x,y,z}"
+                    s = embedding.strip()
+                    for left, right in (("[", "]"), ("<", ">"), ("{", "}")):
+                        if s.startswith(left) and s.endswith(right):
+                            s = s[1:-1]
+                            break
+                    parsed = [float(x.strip()) for x in s.split(",") if x.strip()]
+                    if parsed:
+                        key_to_vector[key] = parsed
+                elif isinstance(embedding, (list, np.ndarray)):
+                    key_to_vector[key] = list(embedding)
+                elif hasattr(embedding, "__iter__"):
+                    # psycopg 的 Vector 类型
+                    key_to_vector[key] = list(embedding)
+            except Exception as e:
+                logger.warning(
+                    "Failed to parse vector (prefix=%s key=%s): %s",
+                    prefix, key, e,
+                )
     except Exception as e:
-        logger.warning("Failed to delete vector: %s", e)
+        logger.warning("Failed to get vectors (prefix=%s): %s", prefix, e)
+        return [], None
 
+    # 关键:memories 与 vectors **同步**过滤,保持下标对应
+    matched_memories = []
+    vectors = []
+    for m in memories:
+        v = key_to_vector.get(m.key)
+        if v is None:
+            continue
+        matched_memories.append(m)
+        vectors.append(v)
 
-async def _get_vectors(store, memories) -> np.ndarray | None:
-    """从数据库获取向量数据"""
-    import psycopg
-    from sage.core.settings import settings
-
-    try:
-        conn = await psycopg.AsyncConnection.connect(settings.database_url)
-
-        # 构建查询：获取所有记忆的向量
-        keys = [m.key for m in memories]
-        if not keys:
-            return None
-
-        placeholders = ",".join(["%s"] * len(keys))
-
-        async with conn.cursor() as cur:
-            await cur.execute(f"""
-                SELECT key, embedding FROM store_vectors
-                WHERE key IN ({placeholders})
-            """, keys)
-
-            rows = await cur.fetchall()
-
-            # 按 memories 顺序排列向量
-            key_to_vector = {}
-            for row in rows:
-                key = row[0]
-                embedding = row[1]
-
-                # 解析向量数据（pgvector 存储为字符串格式）
-                if embedding is not None:
-                    try:
-                        if isinstance(embedding, str):
-                            # pgvector 可能返回多种格式: "[x,y,z]" 或 "x,y,z" 或 "<x,y,z>"
-                            embedding_str = embedding.strip()
-                            # 移除任何包围的括号/尖括号
-                            for bracket_pair in [("[", "]"), ("<", ">"), ("{", "}")]:
-                                if embedding_str.startswith(bracket_pair[0]) and embedding_str.endswith(bracket_pair[1]):
-                                    embedding_str = embedding_str[1:-1]
-                                    break
-                            # 分割并转换为 float
-                            vector = [float(x.strip()) for x in embedding_str.split(",") if x.strip()]
-                            key_to_vector[key] = vector
-                        elif isinstance(embedding, (list, np.ndarray)):
-                            key_to_vector[key] = list(embedding)
-                        elif hasattr(embedding, '__iter__'):
-                            # 可能是 psycopg 的 Vector 类型
-                            key_to_vector[key] = list(embedding)
-                    except Exception as e:
-                        logger.warning("Failed to parse vector (key=%s): %s, embedding type: %s",
-                                       key, e, type(embedding))
-
-            # 按顺序获取向量
-            vectors = [key_to_vector.get(m.key) for m in memories]
-            vectors = [v for v in vectors if v is not None]
-
-        await conn.close()
-
-        if not vectors:
-            return None
-
-        return np.array(vectors, dtype=np.float32)
-
-    except Exception as e:
-        logger.warning("Failed to get vectors: %s", e)
-        return None
+    if not vectors:
+        return [], None
+    return matched_memories, np.array(vectors, dtype=np.float32)
 
 
 def _generate_colors(n: int) -> list[str]:
@@ -575,12 +585,14 @@ async def get_memory_graph(
     - cluster_method: 聚类方法
     """
     from sage.modules.memory.store import get_store
+    from sage.modules.memory.forget_engine import is_active
 
     store = get_store()
     namespace = _user_ns(current_user["id"])
 
-    # 1. 获取所有记忆
-    memories = await store.asearch(namespace, limit=1000)
+    # 1. 获取所有记忆 + 防御性 lifecycle 过滤(rc.2 invariant #1)
+    raw_memories = await store.asearch(namespace, limit=1000)
+    memories = [m for m in raw_memories if is_active(m.value or {})]
 
     if not memories:
         return GraphResponse(
@@ -593,13 +605,15 @@ async def get_memory_graph(
     if len(memories) < 3:
         raise HTTPException(400, "记忆数量不足（至少需要3条）")
 
-    # 2. 获取向量
-    vectors = await _get_vectors(store, memories)
+    # 2. 获取向量(rc.2 配对返回,保证 memories/vectors 下标一致)
+    memories, vectors = await _get_memory_vector_pairs(memories, namespace)
 
     if vectors is None or len(vectors) == 0:
         raise HTTPException(400, "向量数据不存在，请检查是否启用了 Embedding")
 
-    vectors = np.array(vectors)
+    if len(memories) < 3:
+        raise HTTPException(400, "可用向量记忆数量不足（至少需要3条）")
+
     keys = [m.key for m in memories]
 
     # 3. 降维

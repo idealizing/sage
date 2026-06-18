@@ -246,22 +246,30 @@ def init_compiled_agent(
 - search_knowledge_base: 检索企业内部文档/手册/制度/项目背景
 
 **记忆工具** (全局记忆,跨会话保留):
-- save_memory: 保存重要信息(如用户偏好、关键事实)
-- search_memory: 搜索历史记忆
-- list_memories: 查看所有记忆
-- delete_memory: 删除记忆
+- save_memory: 保存重要信息(如用户偏好、关键事实)。临时性记忆传 expires_in_days/expires_in_hours 自动遗忘
+- save_goal_memory: 保存任务/计划/提醒(目标完成后自动遗忘)
+- mark_memory_completed: 标记目标记忆已完成(立即从检索池移除)
+- pin_memory: 钉选记忆(豁免自动遗忘)
+- revive_memory: 恢复已遗忘的记忆
+- search_memory: 搜索 active 历史记忆
+- list_memories: 查看所有 active 记忆
+- delete_memory: 永久删除记忆(不可恢复)
 
 {mcp_hint}
 
 **执行要求**:
-1. 当用户表达偏好、重要事实、计划时,主动调用 save_memory 保存
-2. 回答问题时,先 search_memory 查询是否有相关记忆
-3. 如果用户消息包含图片 URL,调用 `image_understanding` 获取图片内容
-4. 如果用户问"这个产品怎么用""文档第X章""内部资料""制度"等问题,**必须先调用 search_knowledge_base**
-5. 闲聊/通用知识(科学/历史/常识)/纯创作,**不要调用 search_knowledge_base**
-6. 检索结果不足时,明确告知用户知识库中没有找到依据,**不得编造内部事实**
-7. 如果需要 MCP 工具但不确定有哪些,先调用 `list_mcp_tools` 查看
-8. 记忆可跨会话使用,帮助你更好地个性化服务
+1. 当用户表达永久偏好、重要事实时,主动调用 save_memory 保存
+2. 当用户表达**临时性**信息(本周/本月有效)时,save_memory 时传 expires_in_days(优先用相对天数,不要算 UTC ISO)
+3. 当用户表达**任务/计划/提醒**时,调用 save_goal_memory(content="提醒...", goal_description="什么算完成")
+4. 当用户消息表明任务**已完成**时,立即调用 mark_memory_completed(key) —— 不要让过期任务污染后续检索
+5. 用户说"忘了它/不要了"时,优先用 mark_memory_completed(可 revive);仅当用户明确说"永久删除"才用 delete_memory
+6. 回答问题时,先 search_memory 查询是否有相关记忆
+7. 如果用户消息包含图片 URL,调用 `image_understanding` 获取图片内容
+8. 如果用户问"这个产品怎么用""文档第X章""内部资料""制度"等问题,**必须先调用 search_knowledge_base**
+9. 闲聊/通用知识(科学/历史/常识)/纯创作,**不要调用 search_knowledge_base**
+10. 检索结果不足时,明确告知用户知识库中没有找到依据,**不得编造内部事实**
+11. 如果需要 MCP 工具但不确定有哪些,先调用 `list_mcp_tools` 查看
+12. 记忆可跨会话使用,帮助你更好地个性化服务
 """
 
     agent = create_agent(
