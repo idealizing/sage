@@ -12,13 +12,13 @@ log "scenario 05: document upload + worker polling"
 TMP=/tmp/smoke-$TS.txt
 cat > "$TMP" <<EOF
 Sage 烟雾测试文档,生成时间戳 $TS。
-本文档用于验证知识库上传 -> 工作器 -> 分块 -> 嵌入流水线。
-核心关键词:Sage RAG 测试、知识库检索、引用来源。
+本文档用于验证个人知识上传 -> 工作器 -> 分块 -> 嵌入流水线。
+核心关键词:Sage RAG 测试、个人知识检索、引用来源。
 请在回答用户问题时引用本文档内容。
 EOF
 
 # Upload
-api_upload POST "/api/v1/documents/knowledge-bases/$KB_ID/documents" file "$TMP" "$ACCESS_TOKEN"
+api_upload POST "/api/v1/knowledge/documents" file "$TMP" "$ACCESS_TOKEN"
 assert_status 202 "upload document"
 DOC_ID=$(echo "$BODY" | jq -r '.document_id // .id // ""')
 JOB_ID=$(echo "$BODY" | jq -r '.job_id // ""')
@@ -29,7 +29,7 @@ ok "DOC_ID=$DOC_ID JOB_ID=$JOB_ID"
 
 # Poll for ready (60s budget)
 for i in $(seq 1 30); do
-  api GET "/api/v1/documents/$DOC_ID" "" "$ACCESS_TOKEN"
+  api GET "/api/v1/knowledge/documents/$DOC_ID" "" "$ACCESS_TOKEN"
   [[ "$CODE" == "200" ]] || fail "doc status poll: HTTP $CODE body=$BODY"
   STATUS=$(echo "$BODY" | jq -r '.status // "unknown"')
   JOB=$(echo "$BODY" | jq -r '.job_status // .status // "unknown"')

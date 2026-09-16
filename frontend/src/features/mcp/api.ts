@@ -4,7 +4,7 @@ export interface McpServerItem {
   id: string
   name: string
   transport_type: string
-  command: string
+  command?: string
   args: string[]
   status: string
   url?: string
@@ -27,45 +27,55 @@ export interface McpActionResponse {
   message: string
 }
 
-export function fetchMcpServers() {
+function adminHeaders(adminPassword: string) {
+  return { 'X-Admin-Password': adminPassword }
+}
+
+export function fetchMcpServers(adminPassword: string) {
   return request<McpServerItem[]>({
     url: '/admin/mcp-servers',
-    method: 'GET'
+    method: 'GET',
+    headers: adminHeaders(adminPassword),
   })
 }
 
-export function fetchAddMcpServer(data: McpServerCreate) {
+export function fetchAddMcpServer(data: McpServerCreate, adminPassword: string) {
   return request<McpServerItem>({
     url: '/admin/mcp-servers',
     method: 'POST',
-    data
+    data,
+    headers: adminHeaders(adminPassword),
   })
 }
 
-export function fetchDeleteMcpServer(id: string) {
+export function fetchDeleteMcpServer(id: string, adminPassword: string) {
   return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}`,
-    method: 'DELETE'
+    method: 'DELETE',
+    headers: adminHeaders(adminPassword),
   })
 }
 
-export function fetchStartMcp(id: string) {
+export function fetchStartMcp(id: string, adminPassword: string) {
   return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}/start`,
-    method: 'POST'
+    method: 'POST',
+    headers: adminHeaders(adminPassword),
   })
 }
 
-export function fetchStopMcp(id: string) {
+export function fetchStopMcp(id: string, adminPassword: string) {
   return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}/stop`,
-    method: 'POST'
+    method: 'POST',
+    headers: adminHeaders(adminPassword),
   })
 }
 
-export function fetchRestartMcp(id: string) {
+export function fetchRestartMcp(id: string, adminPassword: string) {
   return request<McpActionResponse>({
     url: `/admin/mcp-servers/${id}/restart`,
-    method: 'POST'
+    method: 'POST',
+    headers: adminHeaders(adminPassword),
   })
 }

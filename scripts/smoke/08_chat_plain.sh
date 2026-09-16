@@ -8,12 +8,10 @@ source "$HERE/_lib.sh"
 require_jq
 load_tokens
 
-log "scenario 08: plain Chat stream (no KB scope, no RAG Tool call expected)"
+log "scenario 08: plain Chat stream"
 
 # Build a UUID-shaped session id (per v2 model)
 SID_PLAIN="$(cd /data/sage/backend && .venv/bin/python -c 'import uuid; print(uuid.uuid4())')"
-WS_ID="${WS_ID:-}"
-
 OUT_FILE=/tmp/smoke-stream-$TS.txt
 HDR_FILE=/tmp/smoke-stream-$TS.hdr
 timeout 90 curl -sN \
@@ -21,7 +19,7 @@ timeout 90 curl -sN \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
   -X POST "$API_BASE/api/v1/chat/completions/stream" \
-  -d "$(jq -nc --arg sid "$SID_PLAIN" --arg ws "$WS_ID" '{message: "count 1 2 3", session_id: $sid, workspace_id: $ws}')" \
+  -d "$(jq -nc --arg sid "$SID_PLAIN" '{message: "count 1 2 3", session_id: $sid}')" \
   -D "$HDR_FILE" -o "$OUT_FILE" || fail "SSE curl exit non-zero"
 
 grep -i '^content-type: text/event-stream' "$HDR_FILE" >/dev/null \
@@ -33,9 +31,9 @@ DATA_FRAMES=$(grep -c '^data: ' "$OUT_FILE")
 ok "received $DATA_FRAMES data frames"
 [[ "$DATA_FRAMES" -ge 1 ]] || fail "no data frames"
 
-# Plain chat should NOT call search_knowledge_base (Agent decides)
-TOOL_CALL=$(grep -c '"tool":"search_knowledge_base"' "$OUT_FILE" || true)
-log "search_knowledge_base Tool invocations: $TOOL_CALL"
+# The model decides whether personal knowledge is needed.
+TOOL_CALL=$(grep -c '"tool":"search_personal_knowledge"' "$OUT_FILE" || true)
+log "search_personal_knowledge Tool invocations: $TOOL_CALL"
 # Note: we don't fail if called — agent may decide to. We just log.
 
 # Citations event only emitted when RAG actually returned hits

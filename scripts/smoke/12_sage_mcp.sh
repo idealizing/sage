@@ -2,16 +2,13 @@
 # Tier 2 acceptance (Tier 3 in run.sh if marked): Sage MCP Server end-to-end.
 #
 # What it covers:
-#   1. Create a workspace + KB (reusing 04_workspaces_kb.sh flow)
-#   2. POST /api/v1/sage-mcp/agents → 201
-#   3. POST /api/v1/sage-mcp/agents/{id}/keys → 201, capture plaintext
-#   4. Connect to /mcp with the SDK and call list_knowledge_bases,
-#      save_memory, list_memories, delete_memory
-#   5. GET /api/v1/sage-mcp/agents/{id}/keys → see prefix only (no plaintext)
-#   6. DELETE /api/v1/sage-mcp/keys/{id} → 204; subsequent SDK call is rejected
+#   1. Create an Agent owned by the smoke user
+#   2. Issue a one-time API key
+#   3. Search/read personal knowledge and exercise memory tools over MCP
+#   4. Verify key listings never echo plaintext
+#   5. Revoke the key and verify subsequent MCP authentication is rejected
 #
-# Reuses the same smoke user/workspace that 04_workspaces_kb.sh created.
-# Re-uses `_lib.sh` for `api`, `log`, `fail`, `ok`, `load_tokens`.
+# Reuses the smoke user and document created by earlier scenarios.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/_lib.sh"
@@ -20,21 +17,12 @@ require_jq
 log "scenario 12: Sage MCP Server end-to-end"
 load_tokens
 
-# 0. Create a fresh workspace for this scenario. (We can't reuse the prior
-# scenario's WS_ID because that workspace belongs to a different smoke user
-# from an earlier run, and our user isn't a member.)
-api POST /api/v1/workspaces \
-    "{\"name\":\"smoke-mcp-${TS}\",\"slug\":\"smoke-mcp-${TS}\"}" \
-    "$ACCESS_TOKEN"
-assert_status 201 "create workspace for mcp smoke"
-WS_ID=$(echo "$BODY" | jq -r '.id')
-log "WS_ID=$WS_ID"
-[[ "$WS_ID" != "null" && -n "$WS_ID" ]] || fail "no workspace id returned"
+[[ -n "${DOC_ID:-}" ]] || fail "missing DOC_ID in tokens"
 
 # 1. Create an Agent
 AGENT_NAME="smoke-mcp-agent-${TS}"
 api POST /api/v1/sage-mcp/agents \
-    "{\"name\":\"$AGENT_NAME\",\"workspace_id\":\"$WS_ID\",\"description\":\"smoke test agent\"}" \
+    "{\"name\":\"$AGENT_NAME\",\"description\":\"smoke test agent\"}" \
     "$ACCESS_TOKEN"
 assert_status 201 "create agent"
 AGENT_ID=$(echo "$BODY" | jq -r '.id')
@@ -53,7 +41,7 @@ log "got key prefix=$KEY_PREFIX"
 
 # 3. Connect to /mcp via the SDK. Run a tiny Python shim.
 #    We use the in-process uvicorn pattern via the sage venv.
-MCP_SMOKE_OUTPUT=$(/data/sage/backend/.venv/bin/python - "$PLAINTEXT" <<'PY' 2>&1
+MCP_SMOKE_OUTPUT=$(/data/sage/backend/.venv/bin/python - "$PLAINTEXT" "$DOC_ID" <<'PY' 2>&1
 import asyncio
 import sys
 import os
@@ -67,6 +55,7 @@ from mcp import ClientSession
 
 API = os.environ.get("API_BASE", "http://127.0.0.1:8888")
 plaintext = sys.argv[1]
+document_id = sys.argv[2]
 
 async def main():
     async with streamablehttp_client(
@@ -78,17 +67,26 @@ async def main():
             tools = (await s.list_tools()).tools
             names = sorted(t.name for t in tools)
             assert names == [
-                "delete_memory", "get_document", "get_document_chunks",
-                "list_knowledge_bases", "list_memories", "save_memory",
-                "search_knowledge", "search_memory",
+                "delete_memory", "get_personal_document",
+                "get_personal_document_chunks", "list_memories",
+                "mark_memory_completed", "pin_memory", "revive_memory",
+                "save_goal_memory", "save_memory", "search_memory",
+                "search_personal_knowledge",
             ], f"unexpected tools: {names}"
             print("tools_ok")
 
-            # list_knowledge_bases — empty since agent has no KBs
-            r = await s.call_tool("list_knowledge_bases", {})
-            kbs = r.structuredContent["result"]
-            assert isinstance(kbs, list), f"expected list, got {type(kbs)}"
-            print("list_kbs_ok")
+            r = await s.call_tool(
+                "search_personal_knowledge",
+                {"query": "Sage 烟雾测试", "top_k": 3},
+            )
+            search_result = r.structuredContent["result"]
+            assert search_result["total"] >= 1, f"no personal knowledge hit: {search_result}"
+            print("personal_search_ok")
+
+            r = await s.call_tool("get_personal_document", {"document_id": document_id})
+            document = r.structuredContent["result"]
+            assert document["id"] == document_id, f"wrong document: {document}"
+            print("personal_document_ok")
 
             # save_memory
             r = await s.call_tool(
@@ -116,7 +114,8 @@ PY
 )
 echo "$MCP_SMOKE_OUTPUT" | tee -a "$LOG"
 echo "$MCP_SMOKE_OUTPUT" | grep -q "tools_ok"   || fail "MCP SDK tools listing failed"
-echo "$MCP_SMOKE_OUTPUT" | grep -q "list_kbs_ok" || fail "MCP list_knowledge_bases failed"
+echo "$MCP_SMOKE_OUTPUT" | grep -q "personal_search_ok" || fail "MCP personal search failed"
+echo "$MCP_SMOKE_OUTPUT" | grep -q "personal_document_ok" || fail "MCP personal document read failed"
 echo "$MCP_SMOKE_OUTPUT" | grep -q "save_memory_ok" || fail "MCP save_memory failed"
 echo "$MCP_SMOKE_OUTPUT" | grep -q "list_memories_ok" || fail "MCP list_memories failed"
 echo "$MCP_SMOKE_OUTPUT" | grep -q "delete_memory_ok" || fail "MCP delete_memory failed"
@@ -166,14 +165,6 @@ if echo "$MCP_REVOKED_OUTPUT" | grep -q "REVOKED_KEY_STILL_ACCEPTED"; then
     fail "revoked key was accepted by /mcp"
 fi
 ok "revoked key rejected by /mcp"
-
-# 6. Confirm /api/v1/rag/search still works (no regression on existing chat path)
-api POST /api/v1/rag/search/ \
-    "{\"query\":\"smoke test\",\"knowledge_base_ids\":[\"00000000-0000-0000-0000-000000000099\"]}" \
-    "$ACCESS_TOKEN"
-# 200 (empty results) or 403 (no access) both prove the route is alive.
-[[ "$CODE" == "200" || "$CODE" == "403" ]] || fail "search regressed: $CODE"
-ok "rag search endpoint alive: HTTP $CODE"
 
 log "scenario 12 PASS"
 ok "Sage MCP Server end-to-end"

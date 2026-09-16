@@ -1,6 +1,38 @@
 import { marked } from 'marked'
-import hljs from 'highlight.js'
+import hljs from 'highlight.js/lib/core'
+import bash from 'highlight.js/lib/languages/bash'
+import css from 'highlight.js/lib/languages/css'
+import javascript from 'highlight.js/lib/languages/javascript'
+import json from 'highlight.js/lib/languages/json'
+import markdown from 'highlight.js/lib/languages/markdown'
+import python from 'highlight.js/lib/languages/python'
+import sql from 'highlight.js/lib/languages/sql'
+import typescript from 'highlight.js/lib/languages/typescript'
+import xml from 'highlight.js/lib/languages/xml'
 import DOMPurify from 'dompurify'
+
+hljs.registerLanguage('bash', bash)
+hljs.registerLanguage('css', css)
+hljs.registerLanguage('javascript', javascript)
+hljs.registerLanguage('json', json)
+hljs.registerLanguage('markdown', markdown)
+hljs.registerLanguage('python', python)
+hljs.registerLanguage('sql', sql)
+hljs.registerLanguage('typescript', typescript)
+hljs.registerLanguage('xml', xml)
+
+for (const [alias, language] of [
+  ['sh', bash],
+  ['shell', bash],
+  ['js', javascript],
+  ['md', markdown],
+  ['py', python],
+  ['ts', typescript],
+  ['html', xml],
+  ['vue', xml],
+] as const) {
+  hljs.registerLanguage(alias, language)
+}
 
 /**
  * useMarkdown — 模块级 marked + hljs + DOMPurify 渲染(单例,避免每条消息都重配 marked)。
@@ -34,12 +66,13 @@ function highlightCodeBlocks(html: string): string {
         if (lang && hljs.getLanguage(lang)) {
           highlighted = hljs.highlight(decoded, { language: lang, ignoreIllegals: true }).value
         } else {
-          highlighted = hljs.highlightAuto(decoded).value
+          highlighted = code
         }
-      } catch {
-        highlighted = decodeHtml(code)
+      } catch (error: unknown) {
+        console.warn('Code highlighting failed; rendering escaped code.', error)
+        highlighted = code
       }
-      const langClass = lang ? ` class="language-${lang} hljs"` : ' class="hljs"'
+      const langClass = lang ? ` class="language-${escapeHtml(lang)} hljs"` : ' class="hljs"'
       return `<pre><code${langClass}>${highlighted}</code></pre>`
     }
   )
@@ -47,11 +80,11 @@ function highlightCodeBlocks(html: string): string {
 
 function decodeHtml(s: string): string {
   return s
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
 }
 
 function escapeHtml(s: string): string {
@@ -83,7 +116,7 @@ export function useMarkdown() {
     /**
      * 转义纯文本,query 命中部分包 `<mark>`,再走 DOMPurify 二次清洗。
      *
-     * 用途:KBSearchPanel 显示检索片段,user-controlled content(原 content 是后端
+     * 用途:检索来源显示用户文档片段(原 content 是后端
      * 返回的 chunk,query 是用户输入)要 highlight,但不能 raw 拼 HTML。
      * useMarkdown.render() 不适用(那段不是 markdown),所以另开一个轻量 API。
      */

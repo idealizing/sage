@@ -12,41 +12,28 @@
 defineProps<{
   modelValue?: string | number | null
   type?: string
-  size?: 'sm' | 'md'
   placeholder?: string
   autocomplete?: string
   invalid?: boolean
-  disabled?: boolean
-  readonly?: boolean
   id?: string
-  name?: string
-  maxlength?: number
   inputmode?: 'text' | 'numeric' | 'decimal' | 'email' | 'tel' | 'url' | 'search'
 }>()
 
 defineEmits<{
   'update:modelValue': [value: string | number]
-  focus: [event: FocusEvent]
-  blur: [event: FocusEvent]
 }>()
 </script>
 
 <template>
   <input
     :id="id"
-    :name="name"
     :type="type ?? 'text'"
     :value="modelValue ?? ''"
     :placeholder="placeholder"
     :autocomplete="autocomplete"
     :inputmode="inputmode"
-    :maxlength="maxlength"
-    :disabled="disabled"
-    :readonly="readonly"
-    :class="['sage-input', `sage-input--${size ?? 'md'}`, { 'sage-input--invalid': invalid }]"
+    :class="['sage-input', { 'sage-input--invalid': invalid }]"
     @input="(e) => $emit('update:modelValue', (e.target as HTMLInputElement).value)"
-    @focus="(e) => $emit('focus', e)"
-    @blur="(e) => $emit('blur', e)"
   >
 </template>
 
@@ -54,6 +41,7 @@ defineEmits<{
 .sage-input {
   display: block;
   width: 100%;
+  height: 42px;
   font-family: var(--font-body);
   font-size: var(--text-sm);
   line-height: var(--lh-base);
@@ -92,12 +80,4 @@ defineEmits<{
   }
 }
 
-.sage-input--sm {
-  height: 30px;
-  font-size: var(--text-xs);
-}
-
-.sage-input--md {
-  height: 36px;
-}
 </style>

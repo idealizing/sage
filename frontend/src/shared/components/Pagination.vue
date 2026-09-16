@@ -1,23 +1,12 @@
 <script setup lang="ts">
-/**
- * Pagination — Sage 分页器。
- *
- * 用法:
- *   <Pagination :page="page" :total="total" :page-size="size" @update:page="onChange" />
- */
 import { computed } from 'vue'
+import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
-const props = withDefaults(
-  defineProps<{
-    page: number
-    total: number
-    pageSize: number
-    siblings?: number
-  }>(),
-  {
-    siblings: 1,
-  }
-)
+const props = defineProps<{
+  page: number
+  total: number
+  pageSize: number
+}>()
 
 const emit = defineEmits<{
   'update:page': [page: number]
@@ -28,15 +17,14 @@ const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.page
 const pages = computed<(number | '…')[]>(() => {
   const total = totalPages.value
   const cur = props.page
-  const sib = props.siblings
 
   if (total <= 7) {
     return Array.from({ length: total }, (_, i) => i + 1)
   }
 
   const result: (number | '…')[] = [1]
-  const left = Math.max(2, cur - sib)
-  const right = Math.min(total - 1, cur + sib)
+  const left = Math.max(2, cur - 1)
+  const right = Math.min(total - 1, cur + 1)
   if (left > 2) result.push('…')
   for (let i = left; i <= right; i++) result.push(i)
   if (right < total - 1) result.push('…')
@@ -63,21 +51,10 @@ function go(p: number) {
       aria-label="上一页"
       @click="go(page - 1)"
     >
-      <svg
-        width="10"
-        height="10"
-        viewBox="0 0 10 10"
-        fill="none"
+      <ChevronLeft
+        :size="11"
         aria-hidden="true"
-      >
-        <path
-          d="M6.5 2L3 5l3.5 3"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      />
     </button>
     <button
       v-for="(p, i) in pages"
@@ -97,21 +74,10 @@ function go(p: number) {
       aria-label="下一页"
       @click="go(page + 1)"
     >
-      <svg
-        width="10"
-        height="10"
-        viewBox="0 0 10 10"
-        fill="none"
+      <ChevronRight
+        :size="11"
         aria-hidden="true"
-      >
-        <path
-          d="M3.5 2L7 5l-3.5 3"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      />
     </button>
   </nav>
 </template>

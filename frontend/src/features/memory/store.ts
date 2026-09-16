@@ -1,3 +1,4 @@
+import { onSessionChange } from '@/shared/request/shared'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import {
@@ -7,8 +8,6 @@ import {
   fetchForgetMemory,
   fetchMemoryDetail,
   fetchMemoryList,
-  fetchMemoryStats,
-  fetchMemoryVisualization,
   fetchPinMemory,
   fetchReviveMemory,
   fetchUnpinMemory,
@@ -19,9 +18,7 @@ import type {
   LifecycleFilter,
   MemoryDetail,
   MemoryListParams,
-  MemoryPoint,
   MemoryReviveRequest,
-  MemoryStats,
   MemoryType,
 } from '@/features/memory/api'
 
@@ -30,18 +27,11 @@ export type { MemoryDetail } from '@/features/memory/api'
 
 export interface MemoryFilters {
   query: string
-  type: '' | MemoryType
-  source: '' | string
-  min_confidence: number
-  /** rc.2:lifecycle 过滤 —— 'active'(默认)/ 'forgotten' / 'all'。 */
   lifecycle: LifecycleFilter
 }
 
 const DEFAULT_FILTERS: MemoryFilters = {
   query: '',
-  type: '',
-  source: '',
-  min_confidence: 0,
   lifecycle: 'active',
 }
 
@@ -60,14 +50,8 @@ export const useMemoryStore = defineStore('memory', () => {
   const detailLoading = ref(false)
   const detailError = ref<string | null>(null)
 
-  // ----- Stats -----
-  const stats = ref<MemoryStats | null>(null)
-  const isLoadingStats = ref(false)
-
-  // ----- Visualization (unchanged surface, fed by /memory-viz) -----
-  const points = ref<MemoryPoint[]>([])
-  const isLoadingViz = ref(false)
-  const vizMethod = ref<'pca' | 'umap' | 'tsne'>('pca')
+  let listVersion = 0
+  let detailVersion = 0
 
   // ----- Computed: filter params for the API call -----
   const listParams = computed<MemoryListParams>(() => {
@@ -78,38 +62,31 @@ export const useMemoryStore = defineStore('memory', () => {
     }
     const q = filters.value.query.trim()
     if (q) p.query = q
-    if (filters.value.type) p.type = filters.value.type
-    if (filters.value.source) p.source = filters.value.source
-    if (filters.value.min_confidence > 0) p.min_confidence = filters.value.min_confidence
     return p
   })
 
   // ----- List actions -----
   async function loadList() {
+    const version = ++listVersion
     isLoadingList.value = true
     listError.value = null
     try {
       const res = await fetchMemoryList(listParams.value)
+      if (version !== listVersion) return
       memories.value = res.items || []
       total.value = res.total
       page.value = res.page
       pageSize.value = res.page_size
     } catch (e) {
+      if (version !== listVersion) return
       listError.value = e instanceof Error ? e.message : String(e)
       memories.value = []
       total.value = 0
     } finally {
-      isLoadingList.value = false
+      if (version === listVersion) isLoadingList.value = false
     }
   }
 
-  /**
-   * 收口:setFilter + 自动 reset page=1 + loadList。
-   *
-   * 之前 MemoryList 5 个 onChange handler 各自重复
-   *   memoryStore.setFilter('x', v); void memoryStore.loadList()
-   * 模式;现在统一走这个 action。
-   */
   async function setFilterAndLoad<K extends keyof MemoryFilters>(
     key: K,
     value: MemoryFilters[K]
@@ -133,34 +110,31 @@ export const useMemoryStore = defineStore('memory', () => {
     await loadList()
   }
 
-  function setPage(p: number) {
-    page.value = p
-  }
-
-  function resetFilters() {
-    filters.value = { ...DEFAULT_FILTERS }
-    page.value = 1
-  }
-
   // ----- Detail actions -----
   /**
    * 加载详情。详情抽屉在"已遗忘" tab 上看 forgotten 记忆,
    * 必须传 lifecycle='all',否则后端 get_active 会返 None。
    */
   async function loadDetail(key: string, lifecycle: 'active' | 'all' = 'all') {
+    const version = ++detailVersion
+    currentDetail.value = null
     detailLoading.value = true
     detailError.value = null
     try {
-      currentDetail.value = await fetchMemoryDetail(key, lifecycle)
+      const result = await fetchMemoryDetail(key, lifecycle)
+      if (version === detailVersion) currentDetail.value = result
     } catch (e) {
+      if (version !== detailVersion) return
       detailError.value = e instanceof Error ? e.message : String(e)
       currentDetail.value = null
     } finally {
-      detailLoading.value = false
+      if (version === detailVersion) detailLoading.value = false
     }
   }
 
   function clearDetail() {
+    detailVersion += 1
+    detailLoading.value = false
     currentDetail.value = null
     detailError.value = null
   }
@@ -191,7 +165,6 @@ export const useMemoryStore = defineStore('memory', () => {
     const created = await fetchCreateMemory(payload)
     // Refresh the current page so totals / pagination stay accurate.
     await loadList()
-    void loadStats()
     return created
   }
 
@@ -215,7 +188,6 @@ export const useMemoryStore = defineStore('memory', () => {
     memories.value = memories.value.filter(m => m.key !== key)
     total.value = Math.max(0, total.value - 1)
     if (currentDetail.value?.key === key) currentDetail.value = null
-    void loadStats()
   }
 
   // ----- Lifecycle actions(rc.2)-----
@@ -228,21 +200,18 @@ export const useMemoryStore = defineStore('memory', () => {
   async function forgetMemory(key: string, reason: 'manual' | 'superseded' = 'manual') {
     const updated = await fetchForgetMemory(key, { reason })
     _applyLifecycleChange(key, updated)
-    void loadStats()
     return updated
   }
 
   async function reviveMemory(key: string, payload: MemoryReviveRequest = {}) {
     const updated = await fetchReviveMemory(key, payload)
     _applyLifecycleChange(key, updated)
-    void loadStats()
     return updated
   }
 
   async function pinMemory(key: string) {
     const updated = await fetchPinMemory(key)
     _applyLifecycleChange(key, updated)
-    void loadStats()
     return updated
   }
 
@@ -250,14 +219,12 @@ export const useMemoryStore = defineStore('memory', () => {
     const updated = await fetchUnpinMemory(key)
     // unpin 可能立即触发 forgotten —— _applyLifecycleChange 处理两种状态
     _applyLifecycleChange(key, updated)
-    void loadStats()
     return updated
   }
 
   async function completeGoalMemory(key: string) {
     const updated = await fetchCompleteGoalMemory(key)
     _applyLifecycleChange(key, updated)
-    void loadStats()
     return updated
   }
 
@@ -285,51 +252,28 @@ export const useMemoryStore = defineStore('memory', () => {
     if (currentDetail.value?.key === key) currentDetail.value = updated
   }
 
-  // ----- Stats -----
-  async function loadStats() {
-    isLoadingStats.value = true
-    try {
-      stats.value = await fetchMemoryStats()
-    } catch {
-      // stats 是非关键路径,失败只静默;UI 会自然不渲染 stats strip
-      stats.value = null
-    } finally {
-      isLoadingStats.value = false
-    }
-  }
-
-  // ----- Visualization -----
-  async function loadVisualization(method: 'pca' | 'umap' | 'tsne' = 'pca') {
-    isLoadingViz.value = true
-    vizMethod.value = method
-    try {
-      const res = await fetchMemoryVisualization(method)
-      points.value = res?.points || []
-    } catch {
-      // viz 失败也只静默(原行为)
-      points.value = []
-    } finally {
-      isLoadingViz.value = false
-    }
-  }
+  onSessionChange(() => {
+    listVersion += 1
+    clearDetail()
+    memories.value = []
+    total.value = 0
+    page.value = 1
+    filters.value = { ...DEFAULT_FILTERS }
+    listError.value = null
+    isLoadingList.value = false
+  })
 
   return {
     // state
     memories, total, page, pageSize, filters, isLoadingList, listError,
     currentDetail, detailLoading, detailError,
-    stats, isLoadingStats,
-    points, isLoadingViz, vizMethod,
     // list
-    loadList, setFilter, setPage, setFilterAndLoad, setPageAndLoad, resetFilters, listParams,
+    loadList, setFilter, setFilterAndLoad, setPageAndLoad, listParams,
     // detail
     loadDetail, clearDetail,
     // mutate
     createMemory, updateMemory, deleteMemory,
     // lifecycle (rc.2)
     forgetMemory, reviveMemory, pinMemory, unpinMemory, completeGoalMemory,
-    // stats
-    loadStats,
-    // viz
-    loadVisualization,
   }
 })

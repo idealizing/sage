@@ -1,373 +1,278 @@
 <script setup lang="ts">
-/**
- * AppSidebar — Sage 侧边栏。
- *
- * Phase 1.5 升级:
- *  - inject 类型化(useToast / useModal)
- *  - 新会话按钮 → Button primary block
- *  - session 重命名/删除 → DropdownMenu(避免两个 button 抢 hover 命中区)
- *  - session 行 / nav 行加 role=button + tabindex + Enter/Space 键盘可达
- *  - divider 改用 Divider 原语
- *  - token 全部走 --color-*
- */
-import { watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-import { useChatStore } from '@/features/chat/store'
-import { useWorkspaceStore } from '@/features/workspace/store'
-import { Button, Divider, DropdownMenu } from '@/shared/components'
-import { useModal, useToast } from '@/shared/composables'
+import { computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  Bot,
+  Brain,
+  Database,
+  LogOut,
+  MessageSquare,
+  MoreHorizontal,
+  PanelLeftClose,
+  Plus,
+  Trash2,
+} from 'lucide-vue-next'
+import { useAuthStore } from '@/features/auth/store'
+import { useChatStore, type Session } from '@/features/chat/store'
+import { useToast } from '@/shared/composables/useToast'
+import { getApiErrorMessage } from '@/shared/utils/error'
+import SageMark from './SageMark.vue'
 
 defineProps<{ open: boolean }>()
-const emit = defineEmits<{ close: [] }>()
+defineEmits<{ close: [] }>()
 
 const router = useRouter()
 const route = useRoute()
-const chatStore = useChatStore()
-const workspace = useWorkspaceStore()
-const modal = useModal()
+const auth = useAuthStore()
+const chat = useChatStore()
 const toast = useToast()
 
-const navItems = [
-  { path: '/agents', label: 'Agent 管理', section: '§04' },
-  { path: '/knowledge', label: '知识库', section: '§02' },
-  { path: '/memory', label: '记忆', section: '§03' },
+const navigation = [
+  { path: '/', label: '聊天', icon: MessageSquare },
+  { path: '/knowledge', label: '知识库', icon: Database },
+  { path: '/memory', label: '记忆', icon: Brain },
+  { path: '/agents', label: 'Agent / MCP', icon: Bot },
 ]
 
-function isActiveNav(path: string) {
-  if (path === '/agents' && route.path.startsWith('/agents')) return true
-  return route.path === path
+const groupedSessions = computed(() => {
+  const result: Array<{ label: string; sessions: Session[] }> = []
+  const groups = new Map<string, Session[]>()
+  const now = new Date()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  for (const session of chat.sessions) {
+    const difference = today - new Date(session.updatedAt).getTime()
+    const label = difference < 86_400_000
+      ? '今天'
+      : difference < 172_800_000
+        ? '昨天'
+        : difference < 604_800_000
+          ? '过去 7 天'
+          : '更早'
+    groups.set(label, [...(groups.get(label) ?? []), session])
+  }
+  for (const label of ['今天', '昨天', '过去 7 天', '更早']) {
+    const sessions = groups.get(label)
+    if (sessions?.length) result.push({ label, sessions })
+  }
+  return result
+})
+
+function isActive(path: string) {
+  return path === '/' ? route.path === '/' : route.path.startsWith(path)
 }
 
-function navigateTo(path: string) {
-  router.push(path)
-  emit('close')
+function createSession() {
+  const id = chat.newSession()
+  void router.push({ path: '/', query: { sessionId: id } })
 }
 
-// 唯一的会话刷新触发器: workspace 变化 → 拉取会话列表。
-// immediate:true 覆盖首次挂载时 workspace 已就绪的场景。
-watch(
-  () => workspace.currentWorkspace?.id,
-  (id) => {
-    if (id) chatStore.fetchSessions(id)
-  },
-  { immediate: true }
-)
-
-function sessionKey(e: KeyboardEvent, fn: () => void) {
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault()
-    fn()
+async function openSession(sessionId: string) {
+  try {
+    await router.push({ path: '/', query: { sessionId } })
+  } catch (error: unknown) {
+    toast.error(getApiErrorMessage(error, '会话加载失败'))
   }
 }
 
-async function handleNewSession() {
-  const id = chatStore.newSession()
-  // 把新会话 id 写进 URL,刷新后 ChatView 的 onMount 能从 ?sessionId 还原
-  // (见 ChatView 的 URL 同步逻辑)。用 push 而不是 replace:这是用户显式
-  // 触发的"创建"动作,值得占一条 history。
-  router.push({ path: '/', query: { sessionId: id } })
-  toast.success('新会话已创建')
-}
-
-async function handleSelectSession(id: string) {
-  if (!workspace.currentWorkspace) return
-  await chatStore.selectSession(id, workspace.currentWorkspace.id)
-  // 选中已有会话也把 id 写进 URL,刷新后能还原。
-  router.push({ path: '/', query: { sessionId: id } })
-  emit('close')
-}
-
-async function handleDeleteSession(id: string) {
-  if (!workspace.currentWorkspace) return
-  const ok = await modal.confirm('确定要删除这个会话吗?', '删除会话')
-  if (ok) {
-    await chatStore.deleteSession(id, workspace.currentWorkspace.id)
-    toast.success('已删除')
+async function removeSession(sessionId: string) {
+  try {
+    await chat.deleteSession(sessionId)
+    if (route.query.sessionId === sessionId) await router.replace('/')
+  } catch (error: unknown) {
+    toast.error(getApiErrorMessage(error, '会话删除失败'))
   }
 }
 
-function handleRenameSession() {
-  toast.info('后端暂不支持重命名')
+async function logout() {
+  await auth.logout()
+  chat.reset()
+  await router.replace('/login')
 }
 
-function sessionMenuItems() {
-  return [
-    { key: 'rename', label: '重命名' },
-    { key: 'delete', label: '删除', danger: true },
-  ]
-}
-
-function onSessionAction(key: string, id: string) {
-  if (key === 'rename') handleRenameSession()
-  if (key === 'delete') handleDeleteSession(id)
-}
+onMounted(async () => {
+  try {
+    await chat.loadSessions()
+  } catch (error: unknown) {
+    toast.error(getApiErrorMessage(error, '会话列表加载失败'))
+  }
+})
 </script>
 
 <template>
   <aside
-    class="sage-sidebar"
-    :class="{ 'sidebar-open': open }"
+    class="sidebar"
+    :class="{ 'sidebar--open': open }"
+    aria-label="应用侧栏"
   >
-    <div class="sidebar-header">
-      <Button
-        variant="primary"
-        size="md"
-        block
-        @click="handleNewSession"
+    <div class="sidebar__brand">
+      <span
+        class="sidebar__logo"
+        aria-hidden="true"
+      ><SageMark /></span>
+      <span class="sidebar__brand-name">Sage</span>
+      <button
+        type="button"
+        class="sidebar__close"
+        aria-label="收起侧栏"
+        @click="$emit('close')"
       >
-        <template #iconLeft>
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.6"
-            aria-hidden="true"
-          >
-            <path
-              d="M12 4v16m8-8H4"
-              stroke-linecap="round"
-            />
-          </svg>
-        </template>
-        新会话
-      </Button>
+        <PanelLeftClose
+          :size="18"
+          aria-hidden="true"
+        />
+      </button>
     </div>
+
+    <button
+      type="button"
+      class="sidebar__new"
+      @click="createSession"
+    >
+      <Plus
+        :size="17"
+        aria-hidden="true"
+      />
+      新对话
+    </button>
+
 
     <nav
-      class="sidebar-nav"
+      class="sidebar__nav"
       aria-label="主导航"
     >
-      <button
-        v-for="item in navItems"
+      <router-link
+        v-for="item in navigation"
         :key="item.path"
-        type="button"
-        :class="['nav-item', { 'nav-item--active': isActiveNav(item.path) }]"
-        :aria-current="isActiveNav(item.path) ? 'page' : undefined"
-        @click="navigateTo(item.path)"
+        :to="item.path"
+        class="sidebar__nav-item"
+        :class="{ 'sidebar__nav-item--active': isActive(item.path) }"
       >
-        <span class="nav-item__label">{{ item.label }}</span>
-      </button>
+        <component
+          :is="item.icon"
+          :size="17"
+          aria-hidden="true"
+        />
+        {{ item.label }}
+      </router-link>
     </nav>
 
-    <div class="sidebar-divider-wrap">
-      <Divider />
+    <div class="sidebar__history">
+      <p class="sidebar__section-label">
+        最近对话
+      </p>
+      <section
+        v-for="group in groupedSessions"
+        :key="group.label"
+        class="sidebar__group"
+      >
+        <h2 class="sr-only">
+          {{ group.label }}
+        </h2>
+        <div
+          v-for="session in group.sessions"
+          :key="session.id"
+          class="sidebar__session"
+          :class="{ 'sidebar__session--active': chat.currentSessionId === session.id }"
+        >
+          <button
+            type="button"
+            class="sidebar__session-open"
+            @click="openSession(session.id)"
+          >
+            <span>{{ session.title }}</span>
+          </button>
+          <details class="sidebar__session-menu">
+            <summary aria-label="会话操作">
+              <MoreHorizontal
+                :size="16"
+                aria-hidden="true"
+              />
+            </summary>
+            <button
+              type="button"
+              @click="removeSession(session.id)"
+            >
+              <Trash2
+                :size="15"
+                aria-hidden="true"
+              /> 删除
+            </button>
+          </details>
+        </div>
+      </section>
     </div>
 
-    <div
-      class="sidebar-sessions"
-      aria-label="会话列表"
-    >
-      <div
-        v-for="session in chatStore.sessions"
-        :key="session.id"
-        :class="['session-item', { 'session-item--active': chatStore.currentSessionId === session.id }]"
-        role="button"
-        tabindex="0"
-        :aria-current="chatStore.currentSessionId === session.id ? 'true' : undefined"
-        @click="handleSelectSession(session.id)"
-        @keydown="(e) => sessionKey(e, () => handleSelectSession(session.id))"
+    <details class="sidebar__account">
+      <summary>
+        <span class="sidebar__avatar">{{ (auth.user?.display_name || auth.user?.username || 'S').slice(0, 1) }}</span>
+        <span class="sidebar__account-name">{{ auth.user?.display_name || auth.user?.username }}</span>
+        <MoreHorizontal
+          :size="17"
+          aria-hidden="true"
+        />
+      </summary>
+      <button
+        type="button"
+        @click="logout"
       >
-        <div class="session-info">
-          <span class="session-title">{{ session.title || '新会话' }}</span>
-          <span class="session-time">{{ new Date(session.updatedAt).toLocaleDateString() }}</span>
-        </div>
-        <span @click.stop>
-          <DropdownMenu
-            :items="sessionMenuItems()"
-            placement="bottom-end"
-            @select="(k) => onSessionAction(k, session.id)"
-          >
-            <template #trigger>
-              <button
-                type="button"
-                class="session-menu-btn"
-                aria-label="会话操作"
-              >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <circle
-                    cx="5"
-                    cy="12"
-                    r="1.6"
-                  />
-                  <circle
-                    cx="12"
-                    cy="12"
-                    r="1.6"
-                  />
-                  <circle
-                    cx="19"
-                    cy="12"
-                    r="1.6"
-                  />
-                </svg>
-              </button>
-            </template>
-          </DropdownMenu>
-        </span>
-      </div>
-      <div
-        v-if="chatStore.sessions.length === 0"
-        class="sidebar-empty"
-      >
-        暂无会话
-      </div>
-    </div>
+        <LogOut
+          :size="16"
+          aria-hidden="true"
+        /> 退出登录
+      </button>
+    </details>
   </aside>
 </template>
 
-<style lang="scss" scoped>
-.sage-sidebar {
+<style scoped>
+.sidebar {
   width: var(--sidebar-width);
-  background: var(--color-bg-surface);
-  border-right: 1px solid var(--color-hairline);
+  flex: 0 0 var(--sidebar-width);
   display: flex;
   flex-direction: column;
-  transition: transform var(--transition-base);
-  overflow: hidden;
-  position: relative;
-  z-index: var(--z-sidebar);
-
-  @media (max-width: 768px) {
-    position: fixed;
-    top: var(--header-height);
-    left: 0;
-    bottom: 0;
-    z-index: var(--z-sidebar);
-    transform: translateX(-100%);
-    &.sidebar-open {
-      transform: translateX(0);
-    }
-  }
+  min-height: 0;
+  padding: 20px 14px 12px;
+  border-right: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-sidebar);
+  transition: margin-left var(--transition-base), transform var(--transition-base);
 }
 
-.sidebar-header {
-  padding: var(--space-md);
-}
+.sidebar:not(.sidebar--open) { margin-left: calc(var(--sidebar-width) * -1); }
+.sidebar__brand { height: 44px; display: flex; align-items: center; gap: 10px; padding: 0 4px; font-weight: var(--font-semibold); }
+.sidebar__logo { width: 36px; height: 36px; display: inline-flex; color: var(--color-accent); }
+.sidebar__brand-name { flex: 1; font-size: 19px; letter-spacing: -.025em; line-height: 1.3; }
+.sidebar__brand-name small { display: block; margin-top: 4px; color: var(--color-text-muted); font: 12px / 1.4 var(--font-mono); letter-spacing: 0; }
+.sidebar__section-label { margin: 19px 12px 9px; color: var(--color-text-muted); font-size: 12px; letter-spacing: .06em; }
+.sidebar__history-empty { margin: 14px 12px; color: var(--color-text-muted); font-size: 13px; line-height: 1.8; }
+.sidebar__close { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); color: var(--color-text-secondary); background: transparent; cursor: pointer; }
+.sidebar__close:hover { background: var(--color-bg-hover); }
+.sidebar__new, .sidebar__nav-item { position: relative; width: 100%; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--radius-sm); color: var(--color-text-secondary); background: transparent; text-decoration: none; cursor: pointer; font-size: 15px; transition: background var(--transition-fast), color var(--transition-fast); }
+.sidebar__new { margin: 27px 0 4px; border-color: var(--color-border-strong); color: var(--color-text-primary); background: var(--color-bg-app); font-weight: var(--font-medium); }
+.sidebar__new:hover { border-color: var(--color-accent); background: var(--color-accent-subtle); }
+.sidebar__nav { margin-top: 16px; display: flex; flex-direction: column; gap: 4px; }
+.sidebar__nav-item:hover { color: var(--color-text-primary); background: var(--color-bg-hover); }
+.sidebar__nav-item--active { color: var(--color-accent); border-color: var(--color-border-default); background: var(--color-accent-subtle); }
+.sidebar__history { min-height: 0; flex: 1; overflow-y: auto; margin-top: var(--space-md); }
+.sidebar__group { margin-bottom: var(--space-md); }
+.sidebar__group h2 { margin: 16px 0 5px; padding: 0 12px; color: var(--color-text-muted); font-size: 12px; font-weight: var(--font-medium); }
+.sidebar__session { display: flex; align-items: center; border-radius: var(--radius-sm); }
+.sidebar__session:hover, .sidebar__session--active { background: var(--color-bg-hover); }
+.sidebar__session-open { min-width: 0; flex: 1; height: 40px; padding: 0 8px 0 12px; overflow: hidden; border: 0; color: var(--color-text-secondary); background: transparent; text-align: left; cursor: pointer; }
+.sidebar__session-open span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.sidebar__session-menu { position: relative; }
+.sidebar__session-menu summary { width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; list-style: none; cursor: pointer; }
+.sidebar__session-menu summary::-webkit-details-marker { display: none; }
+.sidebar__session-menu button, .sidebar__account > button { position: absolute; right: 0; z-index: var(--z-popover); display: flex; align-items: center; gap: var(--space-sm); min-width: 120px; padding: 9px 12px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); color: var(--color-status-error-fg); background: var(--color-bg-app); box-shadow: var(--shadow-md); cursor: pointer; }
+.sidebar__account { position: relative; border-top: 1px solid var(--color-hairline); padding-top: var(--space-sm); }
+.sidebar__account summary { display: flex; align-items: center; gap: var(--space-sm); min-height: 40px; padding: 0 var(--space-sm); border-radius: var(--radius-sm); list-style: none; cursor: pointer; }
+.sidebar__account summary:hover { background: var(--color-bg-hover); }
+.sidebar__avatar { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--color-border-strong); border-radius: 10px; color: var(--color-accent); background: var(--color-accent-subtle); font-size: var(--text-xs); }
+.sidebar__account-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
+.sidebar__account-name small { display: block; color: var(--color-text-muted); font-size: 12px; }
+.sidebar__account > button { bottom: 44px; color: var(--color-text-primary); }
 
-.sidebar-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: var(--space-sm);
-}
-
-.nav-item {
-  appearance: none;
-  background: transparent;
-  border: none;
-  display: flex;
-  align-items: center;
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-xs);
-  color: var(--color-text-secondary);
-  font-family: var(--font-body);
-  font-size: var(--text-sm);
-  font-weight: var(--font-medium);
-  letter-spacing: var(--tracking-normal);
-  cursor: pointer;
-  text-align: left;
-  transition: background var(--transition-fast), color var(--transition-fast);
-
-  &:hover {
-    background: var(--color-bg-hover);
-    color: var(--color-text-primary);
-  }
-
-  &--active {
-    background: var(--color-bg-active);
-    color: var(--color-accent);
-  }
-}
-
-.sidebar-divider-wrap {
-  padding: 0 var(--space-md);
-}
-
-.sidebar-sessions {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-sm);
-}
-
-.session-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-xs);
-  cursor: pointer;
-  transition: background var(--transition-fast);
-
-  &:hover {
-    background: var(--color-bg-hover);
-  }
-
-  &--active {
-    background: var(--color-bg-active);
-  }
-
-  &:focus-visible {
-    outline: none;
-    box-shadow: var(--ring-focus);
-  }
-}
-
-.session-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.session-title {
-  display: block;
-  font-size: var(--text-sm);
-  color: var(--color-text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-time {
-  display: block;
-  font-family: var(--font-mono);
-  font-feature-settings: 'tnum' 1;
-  font-size: var(--text-2xs);
-  color: var(--color-text-muted);
-  margin-top: 2px;
-}
-
-.session-menu-btn {
-  appearance: none;
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--color-text-tertiary);
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-xs);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex: 0 0 auto;
-  transition: background var(--transition-fast), color var(--transition-fast);
-
-  &:hover {
-    background: var(--color-bg-active);
-    color: var(--color-text-primary);
-  }
-}
-
-.sidebar-empty {
-  text-align: center;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  padding: var(--space-xl);
+@media (max-width: 767px) {
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: var(--z-sidebar); box-shadow: var(--shadow-lg); transform: translateX(-100%); margin-left: 0 !important; }
+  .sidebar--open { transform: translateX(0); }
 }
 </style>

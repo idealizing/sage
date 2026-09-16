@@ -112,6 +112,9 @@ async def refresh_token(response: Response, request: Request):
             detail="User not found",
         )
 
+    if user["status"] != "active":
+        raise HTTPException(status_code=403, detail="User account is disabled")
+
     access_data = generate_access_token(user_id, user["username"])
 
     # Rotate refresh token

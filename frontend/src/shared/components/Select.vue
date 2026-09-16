@@ -1,79 +1,42 @@
 <script setup lang="ts">
-/**
- * Select — Sage native <select> primitive, styled with tokens.
- *
- * 行为:原生 <select> 受控;options 为数组;v-model 双向绑定。
- * 不实现自定义 popover —— 原生 select 在所有平台 (含移动端) 都可访问性最高。
- *
- * 用法:
- *   <Select v-model="type" :options="[{value:'pdf',label:'PDF'}]" placeholder="选择类型" />
- */
+import { ChevronDown } from 'lucide-vue-next'
+
 export interface SelectOption {
   value: string | number
   label: string
-  disabled?: boolean
 }
 
 defineProps<{
   modelValue?: string | number | null
   options: SelectOption[]
   size?: 'sm' | 'md'
-  placeholder?: string
-  disabled?: boolean
-  invalid?: boolean
-  id?: string
-  name?: string
 }>()
 
 defineEmits<{
   'update:modelValue': [value: string | number]
-  change: [event: Event]
 }>()
 </script>
 
 <template>
-  <div :class="['sage-select', `sage-select--${size ?? 'md'}`, { 'sage-select--invalid': invalid, 'sage-select--disabled': disabled }]">
+  <div :class="['sage-select', `sage-select--${size ?? 'md'}`]">
     <select
-      :id="id"
-      :name="name"
       :value="modelValue ?? ''"
-      :disabled="disabled"
       class="sage-select__native"
-      @change="(e) => $emit('change', e)"
       @input="(e) => $emit('update:modelValue', (e.target as HTMLSelectElement).value)"
     >
-      <option
-        v-if="placeholder"
-        value=""
-        disabled
-      >
-        {{ placeholder }}
-      </option>
       <option
         v-for="opt in options"
         :key="opt.value"
         :value="opt.value"
-        :disabled="opt.disabled"
       >
         {{ opt.label }}
       </option>
     </select>
-    <svg
+    <ChevronDown
       class="sage-select__chevron"
-      width="12"
-      height="12"
-      viewBox="0 0 12 12"
-      fill="none"
+      :size="12"
       aria-hidden="true"
-    >
-      <path
-        d="M3 4.5L6 7.5L9 4.5"
-        stroke="currentColor"
-        stroke-width="1.2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
+    />
   </div>
 </template>
 
@@ -110,16 +73,6 @@ defineEmits<{
     border-color: var(--color-border-focus);
   }
 
-  &:disabled {
-    cursor: not-allowed;
-    opacity: var(--opacity-disabled);
-  }
-}
-
-.sage-select--invalid .sage-select__native,
-.sage-select--invalid .sage-select__native:hover,
-.sage-select--invalid .sage-select__native:focus {
-  border-color: var(--color-status-error-border);
 }
 
 .sage-select__chevron {

@@ -10,7 +10,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from sage.bootstrap.app import create_app
 from sage.modules.mcp_server.api import router
+from sage.modules.mcp_server.server import mcp
 
 
 @pytest.fixture
@@ -58,3 +60,21 @@ class TestMcpConfig:
         assert body["transport"] == "streamable-http"
         assert body["authentication"] == "bearer"
         assert body["mcp_path"] == "/mcp"
+
+
+def test_protocol_app_registers_the_same_mcp_path():
+    paths = {getattr(route, "path", None) for route in mcp.streamable_http_app().routes}
+    assert "/mcp" in paths
+
+
+def test_root_health_route_precedes_catch_all_mcp_mount():
+    routes = list(create_app().routes)
+    root_index = next(
+        index
+        for index, route in enumerate(routes)
+        if getattr(route, "path", None) == "/" and type(route).__name__ == "APIRoute"
+    )
+    mount_index = next(
+        index for index, route in enumerate(routes) if type(route).__name__ == "Mount"
+    )
+    assert root_index < mount_index

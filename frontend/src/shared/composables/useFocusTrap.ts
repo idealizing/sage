@@ -43,41 +43,15 @@ export function useFocusTrap(
   active: Ref<boolean>
 ) {
   let previouslyFocused: HTMLElement | null = null
-  let sentinelStart: HTMLElement | null = null
-  let sentinelEnd: HTMLElement | null = null
 
   function attach() {
     const el = container.value
     if (!el) return
     previouslyFocused = (document.activeElement as HTMLElement | null) ?? null
-
-    // Inject focus sentinels for when focus escapes the container.
-    if (!sentinelStart) {
-      sentinelStart = document.createElement('div')
-      sentinelStart.tabIndex = 0
-      sentinelStart.setAttribute('aria-hidden', 'true')
-      sentinelStart.style.cssText =
-        'position:absolute;width:0;height:0;overflow:hidden;outline:none;'
-      sentinelStart.addEventListener('focus', () => focusFirstIn(el))
-    }
-    if (!sentinelEnd) {
-      sentinelEnd = document.createElement('div')
-      sentinelEnd.tabIndex = 0
-      sentinelEnd.setAttribute('aria-hidden', 'true')
-      sentinelEnd.style.cssText =
-        'position:absolute;width:0;height:0;overflow:hidden;outline:none;'
-      sentinelEnd.addEventListener('focus', () => focusLastIn(el))
-    }
-    el.prepend(sentinelStart)
-    el.append(sentinelEnd)
-
-    // Move initial focus
     focusFirstIn(el)
   }
 
   function detach() {
-    if (sentinelStart?.parentNode) sentinelStart.parentNode.removeChild(sentinelStart)
-    if (sentinelEnd?.parentNode) sentinelEnd.parentNode.removeChild(sentinelEnd)
     if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
       previouslyFocused.focus()
     }
@@ -86,11 +60,6 @@ export function useFocusTrap(
   function focusFirstIn(el: HTMLElement) {
     const list = getFocusable(el)
     ;(list[0] ?? el).focus()
-  }
-
-  function focusLastIn(el: HTMLElement) {
-    const list = getFocusable(el)
-    ;(list[list.length - 1] ?? el).focus()
   }
 
   function onKeydown(e: KeyboardEvent) {

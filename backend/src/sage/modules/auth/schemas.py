@@ -1,6 +1,6 @@
 """Auth Pydantic schemas"""
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 
 
@@ -32,15 +32,13 @@ class RefreshTokenRequest(BaseModel):
 
 class UserResponse(BaseModel):
     """User response"""
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     username: str
     display_name: str
     status: str
     created_at: datetime
-
-    class Config:
-        from_attributes = True
-
 
 class UserUpdate(BaseModel):
     """User update request"""

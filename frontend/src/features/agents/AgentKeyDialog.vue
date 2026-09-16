@@ -1,39 +1,18 @@
 <script setup lang="ts">
-/**
- * AgentKeyDialog — full-screen one-time key reveal dialog.
- *
- * Plan references:
- *  - P0 #4: plaintext is held in Pinia store; the dialog substitutes it
- *           into config templates at copy time. Closing the dialog calls
- *           store.clearCurrentKey() to drop the plaintext from memory.
- *  - P1 #5: if mcp_url_configured=false, show a yellow warning bar.
- *  - P2 #3: the key is shown in full by default (no masking).
- *  - P2 #4: emit('close'), not a prop callback.
- *  - P2 #6: the "我已保存" checkbox is a UX reminder, not a security
- *           guarantee. Real security is "no plaintext in localStorage".
- *
- * Phase 6 改造:
- *  - inject<any>('modal') → useModal()
- *  - 自实现 .config-tab / .confirm-row → 共享 Checkbox / Button
- *  - .btn 块 → Button variant=primary
- *  - .warning 横幅 → Alert variant=warning
- *  - 关闭按钮 → IconButton label="关闭"
- *  - 颜色 / 间距 / 圆角 / 字体 token 化
- *  - 死 CSS(.btn 块)清掉
- */
-import { computed, onMounted, ref, watch } from 'vue'
+/** One-time key reveal; plaintext is never persisted outside memory. */
+import { computed, ref, watch } from 'vue'
+import { X } from 'lucide-vue-next'
 import { useAgentsStore } from '@/features/agents/store'
 import { CONFIG_TEMPLATES, type ClientFormat } from '@/features/agents/config-templates'
 import CopyButton from '@/features/agents/components/CopyButton.vue'
 import {
-  Button, Checkbox, Alert, IconButton, Tabs, Spinner,
+  Button, Alert, Tabs,
 } from '@/shared/components'
 import type { TabItem } from '@/shared/components'
-import { useModal } from '@/shared/composables'
+import { useBodyScrollLock, useEscape, useFocusTrap, useModal } from '@/shared/composables'
 
 const props = defineProps<{
   open: boolean
-  agentName: string
   plaintext: string
   keyName?: string
 }>()
@@ -41,40 +20,41 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 
 const modal = useModal()
-
 const store = useAgentsStore()
+const panelRef = ref<HTMLElement | null>(null)
+const isActive = computed(() => props.open)
+const titleId = 'agent-key-dialog-title'
+
+useFocusTrap(panelRef, isActive)
+useEscape(isActive, () => void onTryClose())
+useBodyScrollLock(isActive)
 
 const activeFormat = ref<ClientFormat>('codex')
 const confirmed = ref(false)
 const mcpUrl = ref<string>('')
-const mcpUrlConfigured = ref(true)
 const configWarning = ref('')
-const isLoadingConfig = ref(false)
 
 async function loadMcpConfig() {
-  isLoadingConfig.value = true
   try {
     const cfg = await store.loadConfig()
     if (cfg) {
       mcpUrl.value = cfg.mcp_url
-      mcpUrlConfigured.value = cfg.mcp_url_configured
       if (!cfg.mcp_url_configured) {
-        configWarning.value = '管理员尚未配置 MCP 公共地址,复制配置后可能无法连接。请联系管理员后再使用。'
+        configWarning.value = 'MCP 地址尚未配置。'
       }
     }
-  } finally {
-    isLoadingConfig.value = false
+  } catch (error: unknown) {
+    console.warn('Failed to load MCP client configuration.', error)
+    configWarning.value = 'MCP 地址读取失败。'
   }
 }
 
 watch(() => props.open, (open) => {
   if (open) {
     confirmed.value = false
-    loadMcpConfig()
+    void loadMcpConfig()
   }
 }, { immediate: true })
-
-onMounted(() => { if (props.open) loadMcpConfig() })
 
 const configTabs: TabItem[] = CONFIG_TEMPLATES.map(t => ({
   value: t.format,
@@ -94,7 +74,7 @@ async function confirmClose() {
 async function onTryClose() {
   if (confirmed.value) return confirmClose()
   const ok = await modal.confirm(
-    '确定关闭?关闭后无法再次查看此 Key。',
+    '关闭后无法再次查看此 Key。',
     '关闭确认',
   )
   if (ok) confirmClose()
@@ -110,35 +90,31 @@ async function onTryClose() {
         @click.self="onTryClose"
       >
         <div
+          ref="panelRef"
           class="agent-key-dialog__panel"
+          role="dialog"
+          aria-modal="true"
+          :aria-labelledby="titleId"
+          tabindex="-1"
           @click.stop
         >
           <header class="agent-key-dialog__head">
-            <h2>连接凭证已创建</h2>
-            <IconButton
-              label="关闭"
-              variant="ghost"
-              size="md"
+            <h2 :id="titleId">
+              API Key 已创建
+            </h2>
+            <button
+              type="button"
+              class="agent-key-dialog__close"
+              aria-label="关闭"
               @click="onTryClose"
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 14 14"
-                fill="none"
+              <X
+                :size="16"
                 aria-hidden="true"
-              >
-                <path
-                  d="M3 3l8 8M11 3L3 11"
-                  stroke="currentColor"
-                  stroke-width="1.5"
-                  stroke-linecap="round"
-                />
-              </svg>
-            </IconButton>
+              />
+            </button>
           </header>
 
-          <!-- P1 #5: unconfigured public URL warning -->
           <Alert
             v-if="configWarning"
             variant="warning"
@@ -146,12 +122,10 @@ async function onTryClose() {
             {{ configWarning }}
           </Alert>
 
-          <!-- Section 1: warning to save the key -->
           <p class="agent-key-dialog__intro">
-            <strong>请立即保存此 Key。</strong>关闭后将无法再次查看。
+            此 Key 仅显示一次，请立即保存。
           </p>
 
-          <!-- Section 2: full key (P2 #3: never masked) + copy -->
           <div class="agent-key-dialog__key-block">
             <div class="agent-key-dialog__key-label">
               API Key
@@ -168,7 +142,6 @@ async function onTryClose() {
             />
           </div>
 
-          <!-- Section 3: MCP URL from /config -->
           <div class="agent-key-dialog__url-block">
             <div class="agent-key-dialog__key-label">
               MCP 地址
@@ -184,10 +157,9 @@ async function onTryClose() {
             </div>
           </div>
 
-          <!-- Section 4: client config templates -->
           <div class="agent-key-dialog__config">
             <div class="agent-key-dialog__key-label">
-              配置方式
+              客户端配置
             </div>
             <Tabs
               v-model="activeFormat"
@@ -200,30 +172,23 @@ async function onTryClose() {
               label="复制配置"
               size="sm"
             />
-            <p class="agent-key-dialog__hint">
-              💡 Key 已自动填入配置;URL 取自服务端配置。
-            </p>
           </div>
 
-          <!-- Section 5: confirmation checkbox + close button -->
           <div class="agent-key-dialog__confirm">
-            <Checkbox
-              v-model="confirmed"
-              label="我已安全保存此 Key(此为 UX 提醒,真正的安全边界是 plaintext 不被持久化)"
-            />
+            <label class="agent-key-dialog__checkbox">
+              <input
+                v-model="confirmed"
+                type="checkbox"
+              >
+              <span>我已保存此 Key</span>
+            </label>
             <div class="agent-key-dialog__actions">
               <Button
                 variant="primary"
                 :disabled="!confirmed"
                 @click="confirmClose"
               >
-                <template v-if="isLoadingConfig">
-                  <Spinner size="sm" />
-                  加载中…
-                </template>
-                <template v-else>
-                  完成
-                </template>
+                完成
               </Button>
             </div>
           </div>
@@ -250,14 +215,14 @@ async function onTryClose() {
     border: 1px solid var(--color-border-default);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-md);
-    max-width: 720px;
+    max-width: 640px;
     width: 100%;
     max-height: 90vh;
     overflow-y: auto;
-    padding: var(--space-xl);
+    padding: var(--space-lg);
     display: flex;
     flex-direction: column;
-    gap: var(--space-lg);
+    gap: var(--space-md);
   }
 
   &__head {
@@ -266,16 +231,31 @@ async function onTryClose() {
     justify-content: space-between;
 
     h2 {
-      font-size: var(--text-2xl);
+      font-size: var(--text-xl);
       margin: 0;
       font-family: var(--font-display);
       color: var(--color-text-heading);
     }
   }
 
+  &__close {
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: var(--radius-xs);
+    color: var(--color-text-secondary);
+    background: transparent;
+    cursor: pointer;
+
+    &:hover { background: var(--color-bg-hover); }
+  }
+
   &__intro {
     color: var(--color-text-secondary);
-    font-size: var(--text-base);
+    font-size: var(--text-sm);
     margin: 0;
   }
 
@@ -352,16 +332,22 @@ async function onTryClose() {
     }
   }
 
-  &__hint {
-    color: var(--color-text-tertiary);
-    font-size: var(--text-xs);
-    margin: var(--space-xs) 0 0;
-  }
-
   &__confirm {
     display: flex;
     flex-direction: column;
     gap: var(--space-md);
+  }
+
+  &__checkbox {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    width: fit-content;
+    color: var(--color-text-secondary);
+    font-size: var(--text-sm);
+    cursor: pointer;
+
+    input { accent-color: var(--color-accent); }
   }
 
   &__actions {

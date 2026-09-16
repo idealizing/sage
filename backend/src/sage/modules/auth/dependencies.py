@@ -1,6 +1,6 @@
 """Auth dependencies for FastAPI"""
 from typing import Optional
-from fastapi import Depends, HTTPException, status, Cookie
+from fastapi import Cookie, Depends, HTTPException, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import jwt
 
@@ -13,6 +13,7 @@ security = HTTPBearer(auto_error=False)
 
 
 async def get_current_user(
+    request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
     access_token: Optional[str] = Cookie(None)
 ) -> dict:
@@ -59,12 +60,15 @@ async def get_current_user(
             detail="User not found or disabled"
         )
 
-    return {
+    user = {
         "id": str(row[0]),
         "username": row[1],
         "display_name": row[2],
         "status": row[3]
     }
+    request.state.principal_user_id = user["id"]
+    request.state.principal_source = "web"
+    return user
 
 
 async def get_current_principal(

@@ -78,7 +78,7 @@ class Settings:
         self.rate_limit_max_requests = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "100"))
         self.rate_limit_window_seconds = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
         self.log_requests = _bool("LOG_REQUESTS", True)
-        self.jieba_parallel = int(os.getenv("JIEBA_PARALLEL", "4"))
+        self.jieba_parallel = int(os.getenv("JIEBA_PARALLEL", "0"))
         self.jieba_dict_path = os.getenv("JIEBA_DICT_PATH")
         self.mcp_admin_password = os.getenv("MCP_ADMIN_PASSWORD")
         # Public URL the Sage MCP Server is reachable at, exposed to

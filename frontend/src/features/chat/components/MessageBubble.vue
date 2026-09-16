@@ -1,175 +1,89 @@
 <script setup lang="ts">
-/**
- * MessageBubble — 单条消息壳(用户 / 助手 / 错误 / 含图片 / 含引用 都走这条)。
- *
- * Phase 3 改造:
- *  - 拆出 3 个子组件(MarkdownRenderer / CitationBlock / MessageActions),
- *    MessageBubble 只负责"行布局 + 头像 + 内容分发 + 图片附件"
- *  - 用户气泡的 #fff 硬编码 → `var(--color-text-on-accent)`(light 主题下
- *    "白底 + 白文字"会糊)
- *  - 整体从 `<div>` 改 `<article>`,语义更准(消息是独立条目)
- *  - 引用编号的背景色之前是 `color: white` 硬编码,这里没动(citation-number
- *    改在 CitationBlock 里用 --color-text-on-accent)
- *  - emoji avatar(🧙‍♂️)换 Avatar 原语,Sage 名
- */
-import { computed } from 'vue'
+import { ChevronRight, Wrench } from 'lucide-vue-next'
 import type { Message } from '@/features/chat/store'
-import Avatar from '@/shared/components/Avatar.vue'
-import MarkdownRenderer from './MarkdownRenderer.vue'
 import CitationBlock from './CitationBlock.vue'
-import MessageActions from './MessageActions.vue'
+import MarkdownRenderer from './MarkdownRenderer.vue'
+import SageMark from '@/shared/components/SageMark.vue'
 
-const props = defineProps<{
-  message: Message
-}>()
-
-defineEmits<{
-  delete: [id: string]
-  retry: [id: string]
-  'image-click': [url: string]
-}>()
-
-const isUser = computed(() => props.message.role === 'user')
-const isError = computed(() =>
-  props.message.content.startsWith('[错误]') ||
-  props.message.content.startsWith('Error:') ||
-  props.message.content.startsWith('[已停止]')
-)
+defineProps<{ message: Message }>()
 </script>
 
 <template>
   <article
-    :class="['sage-msg', `sage-msg--${message.role}`, { 'sage-msg--error': isError }]"
-    :aria-label="`${message.role === 'user' ? '你' : 'Sage'}的${isError ? '错误消息' : '消息'}`"
+    class="message"
+    :class="`message--${message.role}`"
   >
-    <Avatar
-      v-if="!isUser"
-      name="Sage"
-      size="sm"
-      class="sage-msg__avatar"
-    />
-    <div class="sage-msg__body">
-      <div
-        v-if="isUser"
-        class="sage-msg__content sage-msg__content--user"
-      >
-        {{ message.content }}
+    <div
+      v-if="message.role === 'assistant'"
+      class="message__assistant"
+    >
+      <span
+        class="message__icon"
+        aria-hidden="true"
+      ><SageMark /></span>
+      <div class="message__body">
+        <details
+          v-if="message.toolCalls?.length"
+          class="message__tools"
+        >
+          <summary>
+            <Wrench
+              :size="15"
+              aria-hidden="true"
+            />
+            工具 · {{ message.toolCalls.length }}
+            <ChevronRight
+              :size="15"
+              aria-hidden="true"
+            />
+          </summary>
+          <ul>
+            <li
+              v-for="(call, index) in message.toolCalls"
+              :key="`${call.tool}-${index}`"
+            >
+              {{ call.tool }} · {{ call.status === 'complete' ? '已完成' : '执行中' }}
+            </li>
+          </ul>
+        </details>
+        <MarkdownRenderer :source="message.content" />
+        <CitationBlock
+          v-if="message.citations?.length"
+          :citations="message.citations"
+        />
       </div>
-      <MarkdownRenderer
-        v-else
-        :source="message.content"
-        class="sage-msg__content sage-msg__content--assistant"
-      />
-
+    </div>
+    <div
+      v-else
+      class="message__user"
+    >
       <div
         v-if="message.images?.length"
-        class="sage-msg__images"
+        class="message__images"
       >
-        <button
-          v-for="(img, idx) in message.images"
-          :key="idx"
-          type="button"
-          class="sage-msg__image-btn"
-          :aria-label="`放大图片 ${idx + 1}`"
-          @click="$emit('image-click', img)"
+        <img
+          v-for="image in message.images"
+          :key="image"
+          :src="image"
+          alt="用户附件"
         >
-          <img
-            :src="img"
-            class="sage-msg__image"
-            :alt="`附件图片 ${idx + 1}`"
-          >
-        </button>
       </div>
-
-      <CitationBlock
-        v-if="message.citations?.length"
-        :citations="message.citations"
-      />
-
-      <MessageActions
-        :message="message"
-        @delete="$emit('delete', $event)"
-        @retry="$emit('retry', $event)"
-      />
+      {{ message.content }}
     </div>
   </article>
 </template>
 
-<style lang="scss" scoped>
-.sage-msg {
-  display: flex;
-  gap: var(--space-md);
-  padding: var(--space-sm) var(--space-lg);
-  margin-bottom: var(--space-xs);
-}
-
-.sage-msg--user {
-  flex-direction: row-reverse;
-
-  .sage-msg__content--user {
-    background: var(--sage-user-msg-bg);
-    color: var(--sage-user-msg-fg);
-    border: 1px solid var(--sage-user-msg-border);
-  }
-}
-
-.sage-msg--assistant {
-  .sage-msg__content--assistant {
-    background: var(--sage-assistant-msg-bg);
-    border: 1px solid var(--sage-assistant-msg-border);
-  }
-}
-
-.sage-msg--error {
-  .sage-msg__content--assistant {
-    border-color: var(--color-status-error-border);
-  }
-}
-
-.sage-msg__avatar {
-  margin-top: 2px;
-  flex-shrink: 0;
-}
-
-.sage-msg__body {
-  display: flex;
-  flex-direction: column;
-  max-width: 72%;
-  min-width: 0;
-}
-
-.sage-msg__content {
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-lg);
-  font-size: var(--text-base);
-  line-height: var(--lh-loose);
-  word-wrap: break-word;
-  overflow-wrap: break-word;
-}
-
-.sage-msg__images {
-  display: flex;
-  gap: var(--space-sm);
-  flex-wrap: wrap;
-  margin-top: var(--space-sm);
-}
-
-.sage-msg__image-btn {
-  padding: 0;
-  background: none;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  cursor: zoom-in;
-  overflow: hidden;
-  transition: border-color var(--transition-fast);
-
-  &:hover { border-color: var(--color-accent); }
-}
-
-.sage-msg__image {
-  display: block;
-  max-width: 200px;
-  transition: opacity var(--transition-fast);
-  &:hover { opacity: 0.92; }
-}
+<style scoped>
+.message { margin-bottom: 28px; }
+.message__assistant { display: flex; align-items: flex-start; gap: var(--space-md); }
+.message__icon { width: 30px; height: 30px; flex: 0 0 30px; display: inline-flex; align-items: center; justify-content: center; color: var(--color-accent); }
+.message__body { min-width: 0; flex: 1; padding-top: 1px; }
+.message__user { width: fit-content; max-width: 85%; margin-left: auto; padding: 12px 18px; border: 1px solid var(--color-border-default); border-radius: 16px 16px 4px 16px; background: var(--sage-user-msg-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.message__images { display: flex; gap: var(--space-sm); margin-bottom: var(--space-sm); }
+.message__images img { max-width: 180px; max-height: 180px; object-fit: cover; border-radius: var(--radius-md); }
+.message__tools { margin-bottom: var(--space-md); color: var(--color-text-secondary); font-size: var(--text-sm); }
+.message__tools summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; }
+.message__tools summary::-webkit-details-marker { display: none; }
+.message__tools[open] summary svg:last-child { transform: rotate(90deg); }
+.message__tools ul { margin: var(--space-sm) 0 0; padding: var(--space-sm) var(--space-xl); border-radius: var(--radius-sm); background: var(--color-bg-surface); }
 </style>

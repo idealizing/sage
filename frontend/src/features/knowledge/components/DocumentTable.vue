@@ -1,327 +1,130 @@
 <script setup lang="ts">
-/**
- * DocumentTable — 知识库文档列表(按状态 tab 过滤)。
- *
- * Phase 5 改造:
- *  - inject<any> → useModal / useToast
- *  - 8 色 status-pill → StatusPill { kind: 'kb-doc' } + 进度百分比 inline
- *  - statusLabelMap → StatusPill 内置,删除本地图
- *  - row-btn warn/danger → Button variant=ghost / danger-ghost
- *  - humanSize 走 shared/utils/format
- *  - fileIcon 抽到 shared/utils(后续 Phase 6/7 复用)— 暂留本地,等 Phase 6 时集中
- *  - EmptyState 替换 .empty
- *  - getApiErrorMessage 统一错误归一
- *  - fmtDate 走 shared/utils/format
- */
-import { computed } from 'vue'
-import { useRouter } from 'vue-router'
-import { useKnowledgeStore, type Document } from '@/features/knowledge/store'
-import { humanBytes, fmtDateTime } from '@/shared/utils/format'
-import { Button, StatusPill, EmptyState } from '@/shared/components'
-import { useModal, useToast } from '@/shared/composables'
-import { getApiErrorMessage } from '@/shared/utils/error'
+import { Download, FileText, MoreHorizontal, RefreshCw, Trash2 } from 'lucide-vue-next'
+import type { DocumentItem } from '../api'
 
-const props = defineProps<{
-  kbId: string
-  showKbColumn?: boolean
+defineProps<{ documents: DocumentItem[]; loading?: boolean }>()
+defineEmits<{
+  download: [id: string]
+  reindex: [id: string]
+  delete: [id: string]
 }>()
 
-const store = useKnowledgeStore()
-const router = useRouter()
-const modal = useModal()
-const toast = useToast()
-
-const docs = computed(() => store.filteredDocuments)
-const allDocs = computed(() => store.documents)
-
-const STATUS_TABS: { key: 'all' | 'pending' | 'ready' | 'failed'; label: string }[] = [
-  { key: 'all', label: '全部' },
-  { key: 'pending', label: '处理中' },
-  { key: 'ready', label: '就绪' },
-  { key: 'failed', label: '失败' },
-]
-
-function fileIcon(type: string): string {
-  const t = (type || '').toLowerCase()
-  if (t.includes('pdf')) return '📕'
-  if (t.includes('word') || t.includes('document')) return '📘'
-  if (t.includes('sheet') || t.includes('excel')) return '📗'
-  if (t.includes('presentation') || t.includes('powerpoint')) return '📙'
-  if (t.includes('markdown')) return '📝'
-  if (t.includes('html')) return '🌐'
-  return '📄'
-}
-
-/** Document.status 是 DocumentStatus 联合,但后端可能塞未知值(forward-compat),所以 type guard 一次 */
-function asKbDocStatus(s: string): { kind: 'kb-doc'; status: 'uploading' | 'queued' | 'parsing' | 'chunking' | 'embedding' | 'ready' | 'failed' | 'deleted' } | null {
-  const allowed = ['uploading', 'queued', 'parsing', 'chunking', 'embedding', 'ready', 'failed', 'deleted'] as const
-  return (allowed as readonly string[]).includes(s)
-    ? { kind: 'kb-doc', status: s as typeof allowed[number] }
-    : null
-}
-
-function openDoc(doc: Document) {
-  router.push(`/knowledge/${props.kbId}/documents/${doc.id}`)
-}
-
-async function confirmAndDelete(doc: Document) {
-  const ok = await modal.confirm(`确定删除「${doc.filename}」吗?该操作不可撤销。`, '删除文档')
-  if (!ok) return
-  try {
-    await store.deleteDocument(doc.id)
-    toast.success('文档已删除')
-  } catch (e: unknown) {
-    toast.error(getApiErrorMessage(e, '删除失败'))
-  }
-}
-
-async function reindex(doc: Document) {
-  try {
-    await store.reindexDocument(doc.id)
-    toast.info('已加入重新索引队列')
-  } catch (e: unknown) {
-    toast.error(getApiErrorMessage(e, '重试失败'))
-  }
+const labels: Record<string, string> = {
+  uploading: '上传中',
+  queued: '等待处理',
+  parsing: '解析中',
+  chunking: '分块中',
+  embedding: '向量化',
+  ready: '可用',
+  failed: '失败',
+  deleting: '删除中',
 }
 </script>
 
 <template>
-  <div class="doc-table-wrap">
-    <!-- Status tabs -->
+  <div class="documents">
     <div
-      class="status-tabs"
-      role="tablist"
-      aria-label="文档状态筛选"
+      v-if="loading"
+      class="documents__empty"
     >
-      <button
-        v-for="t in STATUS_TABS"
-        :key="t.key"
-        type="button"
-        role="tab"
-        class="status-tab"
-        :class="{ active: store.documentsStatusFilter === t.key }"
-        :aria-selected="store.documentsStatusFilter === t.key"
-        @click="store.documentsStatusFilter = t.key"
-      >
-        <span>{{ t.label }}</span>
-        <span class="status-badge numeric">{{ store.statusCounts[t.key] }}</span>
-      </button>
+      加载中…
     </div>
-
-    <!-- Empty states -->
-    <EmptyState
-      v-if="allDocs.length === 0"
-      title="暂无文档"
-      description="使用上方上传区添加文件"
+    <div
+      v-else-if="documents.length === 0"
+      class="documents__empty"
     >
-      <template #icon>
-        <span
-          class="doc-table-wrap__empty-icon"
-          aria-hidden="true"
-        >📂</span>
-      </template>
-    </EmptyState>
-    <EmptyState
-      v-else-if="docs.length === 0"
-      title="当前筛选下没有文档"
-    />
-
-    <!-- Table -->
-    <table
-      v-else
-      class="doc-table"
-    >
-      <thead>
-        <tr>
-          <th class="col-name">
-            文件名
-          </th>
-          <th class="col-status">
-            状态
-          </th>
-          <th class="col-size">
-            大小
-          </th>
-          <th class="col-time">
-            上传时间
-          </th>
-          <th class="col-actions">
-            操作
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="d in docs"
-          :key="d.id"
-          class="doc-row"
-          @click="openDoc(d)"
+      <FileText
+        :size="28"
+        aria-hidden="true"
+      />
+      <strong>暂无文档</strong>
+    </div>
+    <ul v-else>
+      <li
+        v-for="document in documents"
+        :key="document.id"
+      >
+        <router-link
+          :to="`/knowledge/documents/${document.id}`"
+          class="documents__file"
         >
-          <td class="col-name">
-            <span
-              class="file-icon"
+          <FileText
+            :size="18"
+            aria-hidden="true"
+          />
+          <span>
+            <strong>{{ document.filename }}</strong>
+            <small>
+              <span :class="`documents__status--${document.status}`">{{ labels[document.status] ?? document.status }}</span>
+              <template v-if="document.job_progress != null && document.status !== 'ready'"> {{ document.job_progress }}%</template>
+            </small>
+          </span>
+        </router-link>
+        <details class="documents__menu">
+          <summary :aria-label="`${document.filename} 操作`">
+            <MoreHorizontal
+              :size="17"
               aria-hidden="true"
-            >{{ fileIcon(d.file_type || d.filename) }}</span>
-            <span
-              class="filename"
-              :title="d.filename"
-            >{{ d.filename }}</span>
-          </td>
-          <td class="col-status">
-            <template v-if="asKbDocStatus(d.status)">
-              <StatusPill
-                :status="asKbDocStatus(d.status)!"
-                :label="undefined"
-              />
-              <span
-                v-if="(d.status === 'parsing' || d.status === 'chunking' || d.status === 'embedding') && d.job_progress"
-                class="status-pct numeric"
-              >{{ d.job_progress }}%</span>
-            </template>
-            <span
-              v-else
-              class="status-unknown"
-            >{{ d.status }}</span>
-            <div
-              v-if="d.status === 'failed' && d.error_message"
-              class="status-err"
+            />
+          </summary>
+          <div>
+            <button
+              type="button"
+              @click="$emit('download', document.id)"
             >
-              {{ d.error_message }}
-            </div>
-          </td>
-          <td class="col-size numeric">
-            {{ humanBytes(d.file_size) }}
-          </td>
-          <td class="col-time numeric">
-            {{ fmtDateTime(d.created_at) }}
-          </td>
-          <td
-            class="col-actions"
-            @click.stop
-          >
-            <Button
-              variant="ghost"
-              size="sm"
-              @click="openDoc(d)"
+              <Download
+                :size="15"
+                aria-hidden="true"
+              />下载
+            </button>
+            <button
+              type="button"
+              @click="$emit('reindex', document.id)"
             >
-              查看
-            </Button>
-            <Button
-              v-if="d.status === 'failed'"
-              variant="secondary"
-              size="sm"
-              @click="reindex(d)"
+              <RefreshCw
+                :size="15"
+                aria-hidden="true"
+              />重建索引
+            </button>
+            <button
+              type="button"
+              class="documents__delete"
+              @click="$emit('delete', document.id)"
             >
-              重试
-            </Button>
-            <Button
-              variant="danger-ghost"
-              size="sm"
-              @click="confirmAndDelete(d)"
-            >
-              删除
-            </Button>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+              <Trash2
+                :size="15"
+                aria-hidden="true"
+              />删除
+            </button>
+          </div>
+        </details>
+      </li>
+    </ul>
   </div>
 </template>
 
-<style lang="scss" scoped>
-.doc-table-wrap { width: 100%; }
-
-/* Status tabs */
-.status-tabs {
-  display: flex; gap: var(--space-xs);
-  margin-bottom: var(--space-md);
-  border-bottom: 1px solid var(--color-hairline);
-}
-.status-tab {
-  display: flex; align-items: center; gap: 6px;
-  padding: var(--space-sm) var(--space-md);
-  background: transparent; border: none; cursor: pointer;
-  font-family: var(--font-body);
-  font-size: var(--text-sm); color: var(--color-text-tertiary);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  transition: color var(--transition-fast), border-color var(--transition-fast);
-  &:hover { color: var(--color-text-primary); }
-  &.active {
-    color: var(--color-accent);
-    border-bottom-color: var(--color-accent);
-  }
-}
-.status-badge {
-  font-size: var(--text-xs);
-  padding: 1px 6px; border-radius: var(--radius-full);
-  background: var(--color-bg-active);
-  color: var(--color-text-secondary);
-}
-
-.doc-table-wrap__empty-icon {
-  font-size: 40px;
-  opacity: 0.7;
-  display: inline-block;
-}
-
-/* Table */
-.doc-table {
-  width: 100%; border-collapse: collapse;
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  th, td {
-    padding: var(--space-sm) var(--space-md);
-    text-align: left;
-    font-size: var(--text-sm);
-  }
-  th {
-    background: var(--color-bg-hover);
-    color: var(--color-text-tertiary);
-    font-weight: var(--font-medium);
-    font-size: var(--text-xs);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-  tbody tr {
-    border-top: 1px solid var(--color-hairline);
-    transition: background var(--transition-fast);
-    &:hover { background: var(--color-bg-hover); }
-    cursor: pointer;
-  }
-}
-.col-name { width: 35%; }
-.col-status { width: 22%; }
-.col-size { width: 12%; color: var(--color-text-tertiary); }
-.col-time { width: 18%; color: var(--color-text-tertiary); font-size: var(--text-xs); }
-.col-actions { width: 18%; }
-
-.file-icon { margin-right: 6px; }
-.filename {
-  color: var(--color-text-primary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
-  display: inline-block; vertical-align: middle;
-}
-
-.status-pct {
-  margin-left: var(--space-xs);
-  font-family: var(--font-mono);
-  font-weight: var(--font-semibold);
-  color: var(--color-text-primary);
-}
-.status-unknown {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-.status-err {
-  font-size: var(--text-xs);
-  color: var(--color-status-error-fg);
-  margin-top: 2px;
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+<style scoped>
+.documents { border: 1px solid var(--color-border-default); border-radius: var(--radius-lg); background: var(--color-bg-surface); }
+.documents ul { margin: 0; padding: 0; list-style: none; }
+.documents li { position: relative; display: flex; align-items: center; gap: var(--space-sm); min-height: 82px; padding: 4px 10px; border-bottom: 1px solid var(--color-border-subtle); }
+.documents li:last-child { border-bottom: 0; }
+.documents li:hover { background: var(--color-bg-elevated); }
+.documents li:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.documents li:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.documents__file > svg { box-sizing: content-box; flex-shrink: 0; padding: 12px; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); color: var(--color-accent); background: var(--color-bg-elevated); }
+.documents__file { min-width: 0; flex: 1; display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm); color: var(--color-text-primary); text-decoration: none; }
+.documents__file > span { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.documents__file strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: var(--font-medium); }
+.documents__file small { color: var(--color-text-muted); font-size: var(--text-xs); }
+.documents__status--ready { color: var(--color-status-success-fg); }
+.documents__status--failed { color: var(--color-status-error-fg); }
+.documents__menu { position: relative; margin-right: var(--space-sm); }
+.documents__menu summary { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-xs); color: var(--color-text-secondary); list-style: none; cursor: pointer; }
+.documents__menu summary::-webkit-details-marker { display: none; }
+.documents__menu summary:hover, .documents__menu[open] summary { background: var(--color-bg-hover); }
+.documents__menu > div { position: absolute; top: 34px; right: 0; z-index: var(--z-popover); width: 132px; padding: var(--space-xs); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); background: var(--color-bg-app); box-shadow: var(--shadow-md); }
+.documents__menu button { width: 100%; min-height: 32px; display: flex; align-items: center; gap: var(--space-sm); padding: 0 var(--space-sm); border: 0; border-radius: var(--radius-xs); color: var(--color-text-primary); background: transparent; font-size: var(--text-sm); cursor: pointer; }
+.documents__menu button:hover { background: var(--color-bg-hover); }
+.documents__menu .documents__delete { color: var(--color-status-error-fg); }
+.documents__empty { display: flex; flex-direction: column; align-items: center; gap: 12px; font-size: var(--text-xs); padding: var(--space-3xl) var(--space-lg); color: var(--color-text-muted); text-align: center; }
 </style>

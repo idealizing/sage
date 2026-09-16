@@ -1,20 +1,23 @@
+import { onSessionChange } from '@/shared/request/shared'
+import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { consumeEventStream } from '@/shared/request/stream'
 import {
-  fetchSessions,
-  fetchSessionMessages,
   fetchDeleteSession,
   fetchSendMessageStream,
+  fetchSessionMessages,
+  fetchSessions,
   type ChatMessageItem,
-  type Citation as ApiCitation,
-} from '@/features/chat/api'
+  type ChatStreamEvent,
+  type Citation,
+} from './api'
 
-export type Citation = ApiCitation
+export type { Citation }
 
 export interface ToolCall {
   tool: string
   input?: Record<string, unknown>
-  output?: string
+  status: 'running' | 'complete'
 }
 
 export interface Message {
@@ -30,56 +33,38 @@ export interface Message {
 export interface Session {
   id: string
   title: string
-  message_count?: number
-  latest_time?: string
-  createdAt: string
+  messageCount: number
   updatedAt: string
   messages: Message[]
 }
 
-/**
- * Thrown by selectSession when neither the local store nor the backend has
- * the requested session. Callers (e.g. ChatView on URL hydration) catch this
- * to clear the dangling ?sessionId query parameter.
- */
-export class SessionNotFoundError extends Error {
-  constructor(public sessionId: string) {
-    super(`Session ${sessionId} not found`)
-    this.name = 'SessionNotFoundError'
-  }
-}
-
-/** Map backend ChatMessageItem[] → internal Message[], extracting image URLs. */
-function normalizeMessages(list: ChatMessageItem[]): Message[] {
-  const imgRegex = /\[图片\d+\]:\s*(https?:\/\S+)/g
-  return list
-    .filter((m): m is ChatMessageItem & { role: 'user' | 'assistant' } =>
-      m.role === 'user' || m.role === 'assistant')
-    .map(m => {
-      const images: string[] = []
-      let match: RegExpExecArray | null
-      imgRegex.lastIndex = 0
-      while ((match = imgRegex.exec(m.content || '')) !== null) {
-        images.push(match[1])
+function normalizeMessages(items: ChatMessageItem[]): Message[] {
+  return items
+    .filter((item): item is ChatMessageItem & { role: 'user' | 'assistant' } =>
+      item.role === 'user' || item.role === 'assistant'
+    )
+    .map((item) => {
+      let images: string[] | undefined
+      if (item.role === 'user' && typeof item.tool_calls === 'object' && item.tool_calls !== null) {
+        const rawImages = (item.tool_calls as Record<string, unknown>).images
+        if (Array.isArray(rawImages)) {
+          images = rawImages.filter((image): image is string => typeof image === 'string')
+        }
       }
       return {
-        id: m.id || `msg-${Math.random()}`,
-        role: m.role,
-        content: m.content,
-        images: images.length > 0 ? images : undefined,
-        createdAt: m.time || new Date().toISOString()
+        id: item.id,
+        role: item.role,
+        content: item.content,
+        citations: item.citations,
+        images,
+        createdAt: item.created_at ?? new Date().toISOString(),
       }
     })
 }
 
-function genId(): string {
-  return crypto.randomUUID
-    ? crypto.randomUUID()
-    : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-        const r = (Math.random() * 16) | 0
-        const v = c === 'x' ? r : (r & 0x3) | 0x8
-        return v.toString(16)
-      })
+function isStreamEvent(value: unknown): value is ChatStreamEvent {
+  return typeof value === 'object' && value !== null && 'type' in value &&
+    typeof value.type === 'string'
 }
 
 export const useChatStore = defineStore('chat', () => {
@@ -88,260 +73,204 @@ export const useChatStore = defineStore('chat', () => {
   const isLoading = ref(false)
   const isStreaming = ref(false)
   const abortController = ref<AbortController | null>(null)
+  const loadingSessions = ref(new Set<string>())
+  const isLoadingMessages = computed(() => loadingSessions.value.has(currentSessionId.value ?? ''))
+  let sessionsVersion = 0
+  const messageLoads = new Map<string, Promise<void>>()
 
   const currentSession = computed(() =>
-    sessions.value.find(s => s.id === currentSessionId.value)
+    sessions.value.find((session) => session.id === currentSessionId.value) ?? null
   )
-  const messages = computed(() => currentSession.value?.messages || [])
+  const messages = computed(() => currentSession.value?.messages ?? [])
 
-  async function fetchSessionsList(workspaceId: string) {
+  async function loadSessions() {
+    const version = ++sessionsVersion
     isLoading.value = true
     try {
-      const res = await fetchSessions(workspaceId)
-      const list = res.sessions || []
-
-      // 保留已经加载过的消息,避免后续 fetchSessionsList 把当前
-      // 会话的消息(空数组)整体覆盖掉,造成"刷新后会话丢失"。
-      const previousById = new Map(sessions.value.map(s => [s.id, s]))
-      const next = list.map(s => {
-        const prev = previousById.get(s.session_id)
+      const response = await fetchSessions()
+      if (version !== sessionsVersion) return
+      const existing = new Map(sessions.value.map((session) => [session.id, session]))
+      const remoteIds = new Set(response.sessions.map(item => item.session_id))
+      const local = sessions.value.filter(session => !remoteIds.has(session.id))
+      const remote = response.sessions.map((item) => {
+        const cached = existing.get(item.session_id)
+        if (cached) {
+          if (!cached.messages.length) {
+            cached.title = item.title || '新对话'
+            cached.messageCount = item.message_count
+            cached.updatedAt = item.last_time ?? cached.updatedAt
+          }
+          return cached
+        }
         return {
-          id: s.session_id,
-          title: s.title || `会话 ${s.session_id.slice(0, 8)}`,
-          message_count: s.message_count,
-          latest_time: s.latest_time,
-          createdAt: s.latest_time || new Date().toISOString(),
-          updatedAt: s.latest_time || new Date().toISOString(),
-          // 只在之前没有消息时才用空数组,避免覆盖当前打开的会话
-          messages: prev?.messages?.length ? prev.messages : [],
+          id: item.session_id, title: item.title || '新对话', messageCount: item.message_count,
+          updatedAt: item.last_time ?? new Date().toISOString(), messages: [],
         }
       })
-      // 当前打开的会话排到第一位,便于侧栏视觉锁定
-      if (currentSessionId.value) {
-        const i = next.findIndex(s => s.id === currentSessionId.value)
-        if (i > 0) {
-          const [active] = next.splice(i, 1)
-          next.unshift(active)
-        }
-      }
-      sessions.value = next
-    } catch (e) {
-      console.error('[chat] fetchSessions failed:', e)
+      sessions.value = [...local, ...remote]
+
     } finally {
-      isLoading.value = false
+      if (version === sessionsVersion) isLoading.value = false
     }
   }
 
-  function ensureSession(): string {
-    if (currentSessionId.value) return currentSessionId.value
-    return newSession()
-  }
-
-  function newSession(): string {
-    const id = genId()
-    const newSession: Session = {
+  function newSession() {
+    stop()
+    if (currentSession.value && !currentSession.value.messages.length && !isLoadingMessages.value) return currentSession.value.id
+    const id = crypto.randomUUID()
+    sessions.value.unshift({
       id,
-      title: '新会话',
-      createdAt: new Date().toISOString(),
+      title: '新对话',
+      messageCount: 0,
       updatedAt: new Date().toISOString(),
-      messages: []
-    }
-    sessions.value.unshift(newSession)
+      messages: [],
+    })
     currentSessionId.value = id
     return id
   }
 
-  async function selectSession(id: string, workspaceId: string) {
-    // 1. 本地命中:只 load messages 如果还没加载(常见路径,无网络调用)
-    const idx = sessions.value.findIndex(s => s.id === id)
-    if (idx !== -1) {
-      currentSessionId.value = id
-      if (sessions.value[idx].messages.length > 0) return
-      try {
-        const res = await fetchSessionMessages(id, workspaceId)
-        sessions.value[idx].messages = normalizeMessages(res.messages || [])
-      } catch (e) {
-        // 不再静默 — 把失败冒泡出去,让 ChatView 给出 toast 提示
-        throw new SessionNotFoundError(id)
-      }
-      return
-    }
+  function ensureSession() {
+    return currentSessionId.value ?? newSession()
+  }
 
-    // 2. 本地未命中:可能是 URL 深链 / 切 workspace 之前的旧 session /
-    //    或悬空 ?sessionId。需要去后端验证一下。
-    try {
-      const res = await fetchSessionMessages(id, workspaceId)
-      const list = res.messages || []
-      // 后端真有的 session(可能 0 条消息):synthesize shell 注入列表
-      const shell: Session = {
-        id,
-        title: '新会话',   // 与 newSession 对齐,sendMessage 时会被首条消息改写
-        createdAt: new Date().toISOString(),
+  async function selectSession(sessionId: string) {
+    if (sessionId !== currentSessionId.value) stop()
+    let session = sessions.value.find((item) => item.id === sessionId)
+    if (!session) {
+      session = {
+        id: sessionId,
+        title: '新对话',
+        messageCount: 0,
         updatedAt: new Date().toISOString(),
-        messages: normalizeMessages(list)
+        messages: [],
       }
-      sessions.value.unshift(shell)
-      currentSessionId.value = id
-    } catch (e) {
-      // 404 / 5xx / 网络错误 → 抛 SessionNotFoundError 让 ChatView 清 URL
-      currentSessionId.value = null
-      throw new SessionNotFoundError(id)
+      sessions.value.unshift(session)
     }
+    currentSessionId.value = sessionId
+    if (session.messages.length === 0) await loadSessionMessages(sessionId)
   }
 
-  async function deleteSession(id: string, workspaceId: string) {
-    await fetchDeleteSession(id, workspaceId)
-    sessions.value = sessions.value.filter(s => s.id !== id)
-    if (currentSessionId.value === id) {
-      currentSessionId.value = sessions.value[0]?.id || null
-    }
+  async function loadSessionMessages(sessionId: string) {
+    const pending = messageLoads.get(sessionId)
+    if (pending) return pending
+    loadingSessions.value.add(sessionId)
+    const request = (async () => {
+      const response = await fetchSessionMessages(sessionId)
+      const target = sessions.value.find(item => item.id === sessionId)
+      if (target && target.messages.length === 0) {
+        target.messages = normalizeMessages(response.messages)
+        target.messageCount = target.messages.length
+      }
+    })().finally(() => {
+      messageLoads.delete(sessionId)
+      loadingSessions.value.delete(sessionId)
+    })
+    messageLoads.set(sessionId, request)
+    return request
   }
 
-  async function sendMessage(
-    content: string,
-    opts: { images?: string[]; workspaceId: string; knowledgeBaseIds?: string[] }
-  ) {
+  async function deleteSession(sessionId: string) {
+    const session = sessions.value.find((item) => item.id === sessionId)
+    if (sessionId === currentSessionId.value && isStreaming.value) {
+      throw new Error('请先停止生成，再删除会话')
+    }
+    if (session?.messageCount) await fetchDeleteSession(sessionId)
+    sessions.value = sessions.value.filter((session) => session.id !== sessionId)
+    if (currentSessionId.value === sessionId) currentSessionId.value = null
+  }
+
+  async function sendMessage(content: string, options: { images?: string[] } = {}) {
+    if (isStreaming.value) throw new Error('请等待当前回复完成')
     const sessionId = ensureSession()
-    const session = sessions.value.find(s => s.id === sessionId)!
-
-    const userMessage: Message = {
-      id: `user-${Date.now()}`,
+    if (messageLoads.has(sessionId)) throw new Error('会话正在加载')
+    const session = sessions.value.find((item) => item.id === sessionId)
+    if (!session) throw new Error('会话初始化失败')
+    const now = new Date().toISOString()
+    session.messages.push({
+      id: crypto.randomUUID(),
       role: 'user',
       content,
-      images: opts.images,
-      createdAt: new Date().toISOString()
-    }
-    session.messages.push(userMessage)
-
-    if (session.title === '新会话') {
-      session.title = content.length > 25 ? content.slice(0, 25) + '...' : content
-    }
-
-    isStreaming.value = true
-    abortController.value = new AbortController()
+      images: options.images,
+      createdAt: now,
+    })
+    if (session.title === '新对话') session.title = content.slice(0, 30) || '新对话'
 
     const assistantMessage: Message = {
-      id: `assistant-${Date.now()}`,
+      id: crypto.randomUUID(),
       role: 'assistant',
       content: '',
       toolCalls: [],
-      createdAt: new Date().toISOString()
+      createdAt: now,
     }
     session.messages.push(assistantMessage)
-    const msgIdx = session.messages.length - 1
-
-    let textPayload = content
-    if (opts.images?.length) {
-      textPayload += '\n' + opts.images.map((url, i) => `[图片${i + 1}]: ${url}`).join('\n')
-    }
-
+    const assistant = session.messages[session.messages.length - 1]
+    if (!assistant) throw new Error('助手消息初始化失败')
+    isStreaming.value = true
+    const controller = new AbortController()
+    abortController.value = controller
     try {
       const stream = await fetchSendMessageStream({
-        message: textPayload,
-        session_id: sessionId,
-        workspace_id: opts.workspaceId,
-        knowledge_base_ids: opts.knowledgeBaseIds,
-        signal: abortController.value.signal,
+        message: content,
+        sessionId,
+        images: options.images,
+        signal: controller.signal,
       })
-
-      const reader = stream.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-
-        for (const raw of lines) {
-          const line = raw.trim()
-          if (!line.startsWith('data:')) continue
-          const data = line.slice(5).trim()
-          if (!data || data === '[DONE]') continue
-
-          try {
-            const parsed = JSON.parse(data)
-            if (parsed.type === 'token' && parsed.content) {
-              assistantMessage.content += parsed.content
-              session.messages[msgIdx] = { ...assistantMessage }
-            } else if (parsed.type === 'tool_start') {
-              assistantMessage.toolCalls!.push({ tool: parsed.tool, input: parsed.input })
-              session.messages[msgIdx] = { ...assistantMessage }
-            } else if (parsed.type === 'tool_end') {
-              const tc = assistantMessage.toolCalls!.find(
-                t => t.tool === parsed.tool && t.output === undefined
-              )
-              if (tc) tc.output = parsed.output
-              session.messages[msgIdx] = { ...assistantMessage }
-            } else if (parsed.type === 'citations') {
-              // Server-sourced citations from per-request CitationCollector.
-              // ONLY trusted source — do NOT parse from tool_end.
-              assistantMessage.citations = parsed.citations || []
-              session.messages[msgIdx] = { ...assistantMessage }
-            } else if (parsed.type === 'error') {
-              assistantMessage.content += '\n\n[错误] ' + (parsed.message || '生成中断')
-              session.messages[msgIdx] = { ...assistantMessage }
-            }
-          } catch (e) {
-            // 单条 SSE 帧解析失败:不影响整条流,只 log。
-            // 后端单帧坏掉不该让整条消息停止渲染。
-            console.warn('[chat] SSE frame parse error', e, data)
-          }
+      await consumeEventStream(stream, (data) => {
+        const parsed: unknown = JSON.parse(data)
+        if (!isStreamEvent(parsed)) return
+        if (parsed.type === 'token' && parsed.content) assistant.content += parsed.content
+        if (parsed.type === 'tool_start' && parsed.tool) {
+          assistant.toolCalls?.push({
+            tool: parsed.tool,
+            input: parsed.input,
+            status: 'running',
+          })
         }
-      }
-
+        if (parsed.type === 'tool_end' && parsed.tool) {
+          const call = [...(assistant.toolCalls ?? [])]
+            .reverse()
+            .find((item) => item.tool === parsed.tool && item.status === 'running')
+          if (call) call.status = 'complete'
+        }
+        if (parsed.type === 'citations') assistant.citations = parsed.citations ?? []
+        if (parsed.type === 'error') throw new Error(parsed.message || '生成失败')
+      })
+      session.messageCount = session.messages.length
       session.updatedAt = new Date().toISOString()
-      return assistantMessage
+      return assistant
     } catch (error: unknown) {
-      if (error instanceof Error && (error.name === 'AbortError' || error.name === 'CanceledError')) {
-        assistantMessage.content += '\n\n[已停止]'
-        session.messages[msgIdx] = { ...assistantMessage }
-        return null
+      if (error instanceof Error && error.name === 'AbortError') {
+        assistant.content ||= '已停止生成。'
+        return assistant
       }
-      const errMsg = error instanceof Error ? error.message : '请求失败'
-      assistantMessage.content = `[错误] ${errMsg}`
-      session.messages[msgIdx] = { ...assistantMessage }
+      assistant.content ||= error instanceof Error ? `生成失败：${error.message}` : '生成失败'
       throw error
     } finally {
-      isStreaming.value = false
-      abortController.value = null
+      session.messageCount = session.messages.length
+      session.updatedAt = new Date().toISOString()
+      for (const call of assistant.toolCalls ?? []) call.status = 'complete'
+      if (abortController.value === controller) {
+        isStreaming.value = false
+        abortController.value = null
+      }
     }
   }
 
-  function abort() {
+  function stop() {
     abortController.value?.abort()
   }
 
   function reset() {
+    stop()
+    sessionsVersion += 1
+    isLoading.value = false
+    messageLoads.clear()
+    loadingSessions.value.clear()
     sessions.value = []
     currentSessionId.value = null
-    isStreaming.value = false
-    abortController.value?.abort()
-    abortController.value = null
   }
 
-  function removeMessage(messageId: string) {
-    const session = currentSession.value
-    if (!session) return
-    const idx = session.messages.findIndex(m => m.id === messageId)
-    if (idx === -1) return
-    session.messages.splice(idx, 1)
-  }
-
-  async function retryLastMessage() {
-    const session = currentSession.value
-    if (!session || session.messages.length === 0) return null
-    const lastUser = [...session.messages].reverse().find(m => m.role === 'user')
-    if (!lastUser) return null
-    const lastUserIdx = session.messages.findIndex(m => m.id === lastUser.id)
-    session.messages.splice(lastUserIdx)
-    // retryLastMessage doesn't have workspace/kb context — caller must
-    // explicitly re-invoke sendMessage with proper context.
-    return null
-  }
+  onSessionChange(reset)
 
   return {
     sessions,
@@ -350,15 +279,16 @@ export const useChatStore = defineStore('chat', () => {
     messages,
     isLoading,
     isStreaming,
-    fetchSessions: fetchSessionsList,
-    ensureSession,
+    isLoadingMessages,
+    loadSessions,
+    fetchSessions: loadSessions,
     newSession,
+    ensureSession,
     selectSession,
     deleteSession,
     sendMessage,
-    abort,
+    stop,
+    abort: stop,
     reset,
-    removeMessage,
-    retryLastMessage
   }
 })

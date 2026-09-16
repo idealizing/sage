@@ -1,26 +1,13 @@
 <script setup lang="ts">
-/**
- * Button — Sage primary action primitive.
- *
- * 用 token 调色;不写 hex。状态变化语言: hover 改 background, 不改 border / color;
- * active 加 inset shadow; disabled 整体 opacity 0.42; focus 走全局 :focus-visible 双线书脊。
- *
- * 用法:
- *   <Button variant="primary" @click="…">保存</Button>
- *   <Button variant="ghost" size="sm" iconLeft=PlusIcon>新建</Button>
- *   <Button variant="danger" :loading="submitting">删除</Button>
- */
 import { computed } from 'vue'
 
-export type ButtonVariant =
+type ButtonVariant =
   | 'primary'
   | 'secondary'
-  | 'ghost'
   | 'danger'
   | 'danger-ghost'
-  | 'link'
 
-export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg'
+type ButtonSize = 'sm' | 'md'
 
 const props = withDefaults(
   defineProps<{
@@ -68,17 +55,11 @@ const isDisabled = computed(() => props.disabled || props.loading)
     />
     <span
       v-else-if="$slots.iconLeft"
-      class="sage-btn__icon sage-btn__icon--left"
+      class="sage-btn__icon"
     >
       <slot name="iconLeft" />
     </span>
     <span class="sage-btn__label"><slot /></span>
-    <span
-      v-if="$slots.iconRight && !loading"
-      class="sage-btn__icon sage-btn__icon--right"
-    >
-      <slot name="iconRight" />
-    </span>
   </button>
 </template>
 
@@ -118,25 +99,15 @@ const isDisabled = computed(() => props.disabled || props.loading)
 }
 
 /* === Sizes === */
-.sage-btn--xs {
-  height: 24px;
-  padding: 0 var(--space-sm);
-  font-size: var(--text-xs);
-}
 .sage-btn--sm {
-  height: 30px;
+  height: 34px;
   padding: 0 var(--space-md);
   font-size: var(--text-sm);
 }
 .sage-btn--md {
-  height: 36px;
+  height: 42px;
   padding: 0 var(--space-lg);
   font-size: var(--text-sm);
-}
-.sage-btn--lg {
-  height: 44px;
-  padding: 0 var(--space-xl);
-  font-size: var(--text-md);
 }
 
 /* === Variants === */
@@ -170,21 +141,6 @@ const isDisabled = computed(() => props.disabled || props.loading)
   }
 }
 
-.sage-btn--ghost {
-  background: transparent;
-  color: var(--color-text-secondary);
-  border-color: transparent;
-
-  &:not(:disabled):hover {
-    background: var(--color-bg-hover);
-    color: var(--color-text-primary);
-  }
-
-  &:not(:disabled):active {
-    background: var(--color-bg-active);
-  }
-}
-
 .sage-btn--danger {
   background: var(--color-status-error-fg);
   color: var(--color-text-on-accent);
@@ -206,22 +162,6 @@ const isDisabled = computed(() => props.disabled || props.loading)
 
   &:not(:disabled):hover {
     background: var(--color-status-error-bg);
-  }
-}
-
-.sage-btn--link {
-  background: transparent;
-  color: var(--color-accent);
-  border: none;
-  height: auto;
-  padding: 0;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  text-decoration-color: transparent;
-  transition: text-decoration-color var(--transition-fast);
-
-  &:not(:disabled):hover {
-    text-decoration-color: var(--color-accent);
   }
 }
 
@@ -252,19 +192,6 @@ const isDisabled = computed(() => props.disabled || props.loading)
   height: 1em;
 }
 
-.sage-btn--xs .sage-btn__icon > svg {
-  width: 12px;
-  height: 12px;
-}
-.sage-btn--lg .sage-btn__icon > svg {
-  width: 18px;
-  height: 18px;
-}
-
-/* Icon-only mode: visual-only hint; actual a11y label is the responsibility of
- * IconButton (which forces a required `label` prop). Button keeps label slot
- * for screen readers, but if no label slot is provided and the button reads
- * empty, callers should switch to IconButton. */
 .sage-btn--loading .sage-btn__label,
 .sage-btn--loading .sage-btn__icon {
   opacity: 0.5;

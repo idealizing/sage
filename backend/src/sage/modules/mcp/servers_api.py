@@ -30,7 +30,7 @@ class MCPServerResponse(BaseModel):
     id: str
     name: str
     transport_type: str
-    command: str
+    command: Optional[str] = None
     args: List[str]
     status: str
     url: Optional[str] = None
@@ -105,7 +105,7 @@ async def get_mcp_server(
     mcp_id: str,
     authorized: bool = Depends(require_admin_password)
 ):
-    """获取单个 MCP 详情（无需密码）"""
+    """获取单个 MCP 详情。"""
     config = await mcp_config_manager.get(mcp_id)
     if not config:
         raise HTTPException(404, detail="MCP 配置不存在")
@@ -183,7 +183,7 @@ async def restart_mcp_server(
     mcp_id: str,
     authorized: bool = Depends(require_admin_password)
 ):
-    """重启 MCP 服务（无需密码）"""
+    """重启 MCP 服务。"""
     config = await mcp_config_manager.get(mcp_id)
     if not config:
         raise HTTPException(404, detail="MCP 配置不存在")

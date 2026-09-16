@@ -47,20 +47,3 @@ export function humanBytes(n: number | null | undefined): string {
   }
   return `${v.toFixed(v < 10 ? 2 : 1)} ${units[i]}`
 }
-
-/**
- * 把长字符串截断为不超过 maxLen 的片段,末尾加 "…"(如已 < maxLen 则原样返回)。
- */
-export function snippet(s: string | null | undefined, maxLen = 200): string {
-  if (!s) return ''
-  if (s.length <= maxLen) return s
-  return s.slice(0, maxLen) + '…'
-}
-
-/**
- * 置信度(0~1) → "NN%" 字符串。空值 / NaN 兜底为 "—"。
- */
-export function pct(v: number | null | undefined): string {
-  if (v == null || isNaN(v)) return '—'
-  return `${Math.round(v * 100)}%`
-}

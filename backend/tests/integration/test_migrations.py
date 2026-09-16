@@ -1,96 +1,46 @@
-"""Test database migrations"""
-import pytest
-import os
-import subprocess
+from pathlib import Path
+
+from sage.modules.conversations.schemas import ChatRequest
 
 
-class TestMigrations:
-    """Test database migrations"""
-
-    @pytest.mark.slow
-    def test_alembic_upgrade_head(self):
-        """Test that alembic can upgrade to head"""
-        # Skip if no database configured
-        if not os.getenv("DATABASE_URL"):
-            pytest.skip("DATABASE_URL not configured")
-
-        result = subprocess.run(
-            ["alembic", "upgrade", "head"],
-            cwd=os.path.join(os.path.dirname(__file__), "../.."),
-            capture_output=True,
-            text=True
-        )
-
-        # Should succeed
-        assert result.returncode == 0, f"Migration failed: {result.stderr}"
-
-    @pytest.mark.slow
-    def test_alembic_current(self):
-        """Test that alembic shows current revision"""
-        if not os.getenv("DATABASE_URL"):
-            pytest.skip("DATABASE_URL not configured")
-
-        result = subprocess.run(
-            ["alembic", "current"],
-            cwd=os.path.join(os.path.dirname(__file__), "../.."),
-            capture_output=True,
-            text=True
-        )
-
-        assert result.returncode == 0
-
-    @pytest.mark.slow
-    def test_alembic_check(self):
-        """Test that alembic history is consistent"""
-        if not os.getenv("DATABASE_URL"):
-            pytest.skip("DATABASE_URL not configured")
-
-        result = subprocess.run(
-            ["alembic", "check"],
-            cwd=os.path.join(os.path.dirname(__file__), "../.."),
-            capture_output=True,
-            text=True
-        )
-
-        assert result.returncode == 0, f"Alembic check failed: {result.stderr}"
+def test_clean_initial_migration_is_the_only_revision():
+    versions = Path(__file__).parents[2] / "migrations" / "versions"
+    revisions = sorted(path for path in versions.glob("*.py") if path.name != "__init__.py")
+    assert [path.name for path in revisions] == ["0001_initial.py"]
 
 
-class TestDatabaseSchema:
-    """Test database schema matches ORM"""
-
-    def test_pg_trgm_extension(self):
-        """Test that pg_trgm extension would be created"""
-        # This is a documentation test - actual test requires database
-        # The migration should create: CREATE EXTENSION IF NOT EXISTS pg_trgm
-        assert True  # Placeholder for actual migration test
-
-    def test_vector_extension(self):
-        """Test that vector extension would be created"""
-        # The migration should create: CREATE EXTENSION IF NOT EXISTS vector
-        assert True  # Placeholder for actual migration test
-
-    def test_rag_chunks_table_structure(self):
-        """Test rag_chunks table has correct columns"""
-        # Verify migration defines correct columns
-        # This is a structural test
-        assert True  # Placeholder
+def test_initial_schema_uses_user_tenant_keys():
+    migration = (
+        Path(__file__).parents[2] / "migrations" / "versions" / "0001_initial.py"
+    ).read_text()
+    assert "user_id UUID NOT NULL" in migration
+    assert "UNIQUE (user_id, document_id, chunk_index)" in migration
+    assert "uq_documents_user_sha_active" in migration
+    for forbidden in (
+        "workspace" + "_id",
+        "knowledge_base" + "_id",
+        "knowledge_base" + "_ids",
+    ):
+        assert forbidden not in migration
 
 
-class TestMigrationDowngrade:
-    """Test migration downgrade capability"""
+def test_runtime_sources_have_no_legacy_scope_identifiers():
+    backend = Path(__file__).parents[2]
+    project = backend.parent
+    sources = [backend / "src", project / "frontend" / "src", project / "scripts"]
+    forbidden = (
+        "workspace" + "_id",
+        "knowledge_base" + "_id",
+        "knowledge_base" + "_ids",
+        "knowledge" + "_bases",
+    )
+    for source in sources:
+        for path in source.rglob("*"):
+            if path.suffix not in {".py", ".ts", ".vue", ".js", ".sh"}:
+                continue
+            content = path.read_text(encoding="utf-8")
+            assert not any(identifier in content for identifier in forbidden), path
 
-    @pytest.mark.slow
-    @pytest.mark.skip(reason="Downgrade testing requires careful setup")
-    def test_alembic_downgrade_base(self):
-        """Test that alembic can downgrade to base"""
-        if not os.getenv("DATABASE_URL"):
-            pytest.skip("DATABASE_URL not configured")
 
-        result = subprocess.run(
-            ["alembic", "downgrade", "base"],
-            cwd=os.path.join(os.path.dirname(__file__), "../.."),
-            capture_output=True,
-            text=True
-        )
-
-        assert result.returncode == 0, f"Downgrade failed: {result.stderr}"
+def test_chat_transport_has_only_the_personal_session_contract():
+    assert set(ChatRequest.model_fields) == {"message", "session_id", "images"}

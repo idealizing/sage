@@ -32,7 +32,7 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks: {
             'vue-vendor': ['vue', 'vue-router', 'pinia'],
-            'ui-vendor': ['highlight.js', 'marked', 'dompurify']
+            'text-vendor': ['marked', 'dompurify']
           }
         }
       }

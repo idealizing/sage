@@ -1,365 +1,168 @@
 <script setup lang="ts">
-/**
- * ChatInput — Chat 底部输入区(textarea + 上传 + send/abort)。
- *
- * Phase 3 改造:
- *  - icon-only 按钮(上传 / 发送 / 停止)改 IconButton 原语,`label` 必填
- *    自动落到 `aria-label` + `title`
- *  - textarea 套 `<label class="sr-only">` 给屏阅读器一个可读 label
- *  - `inject<any>('toast')` → `useToast()`(类型化 facade)
- *  - 上传失败的 catch 走 `useToast().error` + `getApiErrorMessage` 归一化
- *  - textarea 改用 Textarea 原语(autosize 已内置),受控 + 焦点态 token
- */
-import { ref, computed } from 'vue'
+import { computed, ref, useId } from 'vue'
+import { ArrowUp, ImagePlus, Square, X } from 'lucide-vue-next'
 import { fetchUploadImage } from '@/shared/api/oss'
 import { useToast } from '@/shared/composables/useToast'
 import { getApiErrorMessage } from '@/shared/utils/error'
-import IconButton from '@/shared/components/IconButton.vue'
-import Textarea from '@/shared/components/Textarea.vue'
 
-const props = defineProps<{
-  disabled?: boolean
-  /** 检索范围标签(从 URL ?kbIds 传入),用于占位文案和提示条 */
-  scopeLabel?: string | null
-}>()
-
+const props = defineProps<{ streaming: boolean; disabled?: boolean }>()
 const emit = defineEmits<{
   send: [content: string, images?: string[]]
   abort: []
 }>()
 
+const text = ref('')
+const images = ref<Array<{ url: string; name: string }>>([])
+const uploading = ref(false)
+const fileInputId = useId()
 const toast = useToast()
-
-const inputText = ref('')
-const pendingImages = ref<Array<{ url: string; name: string }>>([])
-const isFocused = ref(false)
-
-const canSend = computed(
-  () => (inputText.value.trim() || pendingImages.value.length > 0) && !props.disabled
+const canSend = computed(() =>
+  !props.streaming && !props.disabled && !uploading.value && Boolean(text.value.trim() || images.value.length)
 )
-const isStreaming = computed(() => !!props.disabled)
 
-const fieldId = `sage-chat-input-${Math.random().toString(36).slice(2, 8)}`
-
-function handleSubmit() {
-  if (!canSend.value) return
-  const text = inputText.value.trim()
-  const images = pendingImages.value.map(img => img.url)
-  emit('send', text, images.length > 0 ? images : undefined)
-  inputText.value = ''
-  pendingImages.value = []
-}
-
-function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault()
-    handleSubmit()
-  }
-}
-
-async function handleFileUpload(file: File) {
-  if (!file.type.startsWith('image/')) return
+async function selectFile(event: Event) {
+  const input = event.currentTarget as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  uploading.value = true
   try {
-    const res = await fetchUploadImage(file)
-    const url = res.data?.url
-    if (url) {
-      pendingImages.value.push({ url, name: file.name })
-    } else {
-      toast.error('上传失败:未返回 URL')
-    }
-  } catch (e: unknown) {
-    toast.error(getApiErrorMessage(e, '上传失败'))
+    const response = await fetchUploadImage(file)
+    const url = response.data?.url
+    if (!url) throw new Error('未返回图片地址')
+    images.value.push({ url, name: file.name })
+  } catch (error: unknown) {
+    toast.error(getApiErrorMessage(error, '图片上传失败'))
+  } finally {
+    uploading.value = false
   }
 }
 
-function handleFileSelect() {
-  const input = document.createElement('input')
-  input.type = 'file'
-  input.accept = 'image/*'
-  input.onchange = (e: Event) => {
-    const file = (e.target as HTMLInputElement).files?.[0]
-    if (file) handleFileUpload(file)
-    input.remove()
-  }
-  input.click()
+function submit() {
+  if (!canSend.value) return
+  const content = text.value.trim() || '请分析这些图片'
+  emit('send', content, images.value.length ? images.value.map((image) => image.url) : undefined)
+  text.value = ''
+  images.value = []
 }
 
-function handlePaste(e: ClipboardEvent) {
-  const items = e.clipboardData?.items
-  if (!items) return
-  for (const item of items) {
-    if (item.type.startsWith('image/')) {
-      e.preventDefault()
-      const file = item.getAsFile()
-      if (file) handleFileUpload(file)
-    }
+function keydown(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    event.preventDefault()
+    submit()
   }
-}
-
-function removePendingImage(index: number) {
-  pendingImages.value.splice(index, 1)
 }
 </script>
 
 <template>
-  <div class="sage-chat-input">
-    <!-- KB 范围提示(从 URL ?kbIds 传入;无 KB 范围时显示"全工作空间") -->
-    <div
-      v-if="scopeLabel"
-      class="sage-chat-input__scope"
-    >
-      <span
-        class="sage-chat-input__scope-icon"
-        aria-hidden="true"
-      >🧠</span>
-      <span class="sage-chat-input__scope-text">检索范围:{{ scopeLabel }}</span>
-    </div>
-
-    <!-- Pending images -->
+  <div class="composer">
     <ul
-      v-if="pendingImages.length > 0"
-      class="sage-chat-input__pending"
-      :aria-label="`待发送图片 ${pendingImages.length} 张`"
+      v-if="images.length"
+      class="composer__images"
+      aria-label="待发送图片"
     >
       <li
-        v-for="(img, idx) in pendingImages"
-        :key="idx"
-        class="sage-chat-input__pending-item"
+        v-for="(image, index) in images"
+        :key="image.url"
       >
         <img
-          :src="img.url"
-          :alt="img.name"
+          :src="image.url"
+          :alt="image.name"
         >
         <button
           type="button"
-          class="sage-chat-input__pending-remove"
-          :aria-label="`移除待发送图片 ${idx + 1}`"
-          @click="removePendingImage(idx)"
+          :aria-label="`移除 ${image.name}`"
+          @click="images.splice(index, 1)"
         >
-          <span aria-hidden="true">×</span>
+          <X
+            :size="13"
+            aria-hidden="true"
+          />
         </button>
       </li>
     </ul>
-
-    <div
-      class="sage-chat-input__box"
-      :class="{ 'sage-chat-input__box--focused': isFocused }"
-    >
-      <label
-        :for="fieldId"
-        class="sr-only"
-      >消息输入</label>
-      <Textarea
-        :id="fieldId"
-        v-model="inputText"
-        :placeholder="scopeLabel ? '基于此知识库提问…' : '输入消息...'"
-        :disabled="disabled"
-        :rows="1"
-        :autosize="true"
-        class="sage-chat-input__textarea"
-        @keydown="handleKeydown"
-        @focus="isFocused = true"
-        @blur="isFocused = false"
-        @paste="handlePaste"
+    <div class="composer__box">
+      <textarea
+        v-model="text"
+        rows="2"
+        aria-label="消息"
+        placeholder="输入消息…"
+        :disabled="streaming || disabled"
+        @keydown="keydown"
       />
-      <div class="sage-chat-input__actions">
-        <IconButton
-          label="上传图片"
-          variant="ghost"
-          size="md"
-          :disabled="disabled"
-          @click="handleFileSelect"
+      <div class="composer__actions">
+        <input
+          :id="fileInputId"
+          class="composer__file"
+          type="file"
+          accept="image/*"
+          :disabled="streaming || uploading || disabled"
+          @change="selectFile"
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+        <label
+          :for="fileInputId"
+          class="composer__action"
+          :aria-label="uploading ? '正在上传图片' : '上传图片'"
+        >
+          <ImagePlus
+            :size="19"
             aria-hidden="true"
-          >
-            <rect
-              x="3"
-              y="3"
-              width="18"
-              height="18"
-              rx="2"
-              ry="2"
-            />
-            <circle
-              cx="8.5"
-              cy="8.5"
-              r="1.5"
-            />
-            <polyline points="21 15 16 10 5 21" />
-          </svg>
-        </IconButton>
-        <IconButton
-          v-if="isStreaming"
-          label="停止生成"
-          variant="danger"
-          size="md"
-          @click="emit('abort')"
+          />
+        </label>
+        <span
+          class="composer__keyboard"
+          aria-hidden="true"
+        >Shift + Enter 换行</span>
+        <button
+          v-if="streaming"
+          type="button"
+          class="composer__action composer__action--primary"
+          aria-label="停止生成"
+          @click="$emit('abort')"
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
+          <Square
+            :size="13"
             fill="currentColor"
             aria-hidden="true"
-          ><rect
-            x="6"
-            y="6"
-            width="12"
-            height="12"
-            rx="2"
-          /></svg>
-        </IconButton>
-        <IconButton
+          />
+        </button>
+        <button
           v-else
-          label="发送消息"
-          variant="primary"
-          size="md"
+          type="button"
+          class="composer__action composer__action--primary"
           :disabled="!canSend"
-          @click="handleSubmit"
+          aria-label="发送消息"
+          @click="submit"
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+          <ArrowUp
+            :size="18"
             aria-hidden="true"
-          >
-            <path d="M22 2L11 13" /><path d="M22 2l-7 20-4-9-9-4 20-7z" />
-          </svg>
-        </IconButton>
+          />
+        </button>
       </div>
     </div>
-    <p class="sage-chat-input__hint">
-      {{ scopeLabel ? '回答将基于检索到的知识库内容' : 'Enter 发送, Shift+Enter 换行' }} · 可粘贴图片
-    </p>
   </div>
 </template>
 
-<style lang="scss" scoped>
-.sage-chat-input {
-  padding: var(--space-md) 0;
-  width: 100%;
-}
-
-.sage-chat-input__scope {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  background: var(--color-accent-subtle);
-  color: var(--color-accent);
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  margin-bottom: var(--space-sm);
-}
-
-.sage-chat-input__scope-icon { font-size: 14px; }
-.sage-chat-input__scope-text { font-weight: var(--font-medium); }
-
-.sage-chat-input__pending {
-  display: flex;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-sm);
-  flex-wrap: wrap;
-  list-style: none;
-  padding: 0;
-}
-
-.sage-chat-input__pending-item {
-  position: relative;
-
-  img {
-    width: 60px;
-    height: 60px;
-    object-fit: cover;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--color-hairline);
-  }
-}
-
-.sage-chat-input__pending-remove {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-full);
-  background: var(--color-status-error-fg);
-  color: var(--color-text-on-accent);
-  border: none;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-  line-height: 1;
-}
-
-.sage-chat-input__box {
-  display: flex;
-  align-items: flex-end;
-  gap: var(--space-sm);
-  padding: var(--space-md);
-  background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-xl);
-  transition:
-    border-color var(--transition-fast),
-    box-shadow var(--transition-fast);
-
-  &--focused {
-    border-color: var(--color-border-focus);
-    box-shadow: 0 0 0 3px var(--color-accent-subtle);
-  }
-}
-
-.sage-chat-input__textarea {
-  flex: 1;
-  background: transparent;
-  border: none;
-  padding: 0;
-  font-size: var(--text-base);
-  min-height: 24px;
-  max-height: 200px;
-
-  /* Textarea 原语自带的 border/background 干掉,我们这里已经有外框 */
-  :deep(.sage-textarea) {
-    background: transparent;
-    border: none;
-    padding: 0;
-    min-height: 24px;
-    font-size: var(--text-base);
-    line-height: var(--lh-base);
-
-    &:focus { border: none; box-shadow: none; }
-  }
-}
-
-.sage-chat-input__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  flex-shrink: 0;
-}
-
-.sage-chat-input__hint {
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  margin: var(--space-xs) 0 0;
-}
+<style scoped>
+.composer { width: min(100%, var(--input-max-width)); margin: 0 auto; }
+.composer__box { min-height: 126px; display: flex; flex-direction: column; gap: var(--space-sm); padding: 17px 14px 12px 18px; border: 1px solid var(--color-border-default); border-radius: 24px; background: var(--color-bg-app); box-shadow: var(--shadow-md); transition: border-color var(--transition-fast), box-shadow var(--transition-fast); }
+.composer__box:focus-within { border-color: var(--color-accent); box-shadow: var(--shadow-input-focus); }
+.composer textarea { width: 100%; min-height: 48px; max-height: 180px; resize: none; border: 0; outline: 0; padding: 0; color: var(--color-text-primary); background: transparent; font-size: 16px; line-height: var(--lh-base); field-sizing: content; }
+.composer textarea:focus-visible { box-shadow: none; }
+.composer__actions { width: 100%; display: flex; align-items: center; gap: var(--space-xs); }
+.composer__mode { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; padding-left: 12px; border-left: 1px solid var(--color-border-default); color: var(--color-text-secondary); font: 13px / 1.5 var(--font-mono); }
+.composer__mode svg { color: var(--color-accent); }
+.composer__keyboard { margin-left: auto; margin-right: 10px; color: var(--color-text-muted); font-size: 12px; }
+.composer__file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.composer__file:focus-visible + .composer__action { box-shadow: var(--ring-focus); }
+.composer__action { width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-full); color: var(--color-text-secondary); background: transparent; cursor: pointer; }
+.composer__action:hover { background: var(--color-bg-hover); }
+.composer__action--primary { color: var(--color-accent-fg); background: var(--color-accent); border-radius: var(--radius-sm); }
+.composer__action--primary:hover { background: var(--color-accent-hover); }
+.composer__action:disabled { opacity: var(--opacity-disabled); cursor: default; }
+.composer__images { display: flex; gap: var(--space-sm); margin: 0 0 var(--space-sm); padding: 0; list-style: none; }
+.composer__images li { position: relative; }
+.composer__images img { width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); }
+.composer__images button { position: absolute; top: -5px; right: -5px; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-full); color: var(--color-text-inverse); background: var(--color-text-primary); cursor: pointer; }
 </style>

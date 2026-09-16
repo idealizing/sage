@@ -1,140 +1,104 @@
-"""Audit log service for security events"""
+"""Structured audit logging without tenant-scope payloads."""
+
+from __future__ import annotations
+
 import json
 import uuid
-from typing import Optional, List, Dict, Any
-from datetime import datetime, timedelta
+from datetime import datetime
+from typing import Any
 
 from sage.core.database import pool
 
 
 class AuditLogService:
-    """Service for audit logging - matches database schema"""
-
     async def log_event(
         self,
+        *,
         action: str,
         resource_type: str,
-        user_id: Optional[str] = None,
-        workspace_id: Optional[str] = None,
-        knowledge_base_id: Optional[str] = None,
-        resource_id: Optional[str] = None,
-        details: Optional[Dict[str, Any]] = None,
-        ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None,
-        agent_id: Optional[str] = None,
+        user_id: str | None = None,
+        agent_id: str | None = None,
+        resource_id: str | None = None,
+        details: dict[str, Any] | None = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
         principal_type: str = "user",
         source: str = "web",
     ) -> str:
-        """Log an audit event - matches audit_events table schema (post-stage10).
-
-        New kwargs (stage10 migration):
-          - ``agent_id``: external Agent id (mutually exclusive with user_id at the
-            application layer; both may be set so the row is searchable by either).
-          - ``principal_type``: ``"user"`` (default, JWT) or ``"agent"`` (API key).
-          - ``source``: ``"web"`` (default, frontend/REST) / ``"chat"`` (Sage
-            Chat) / ``"mcp"`` (external Agent MCP).
-        """
         event_id = str(uuid.uuid4())
-
+        payload = json.dumps(details, ensure_ascii=False) if details else None
         async with pool.connection() as conn:
-            # details is JSONB; must be a real JSON document, not str(dict).
-            # We send the dict and let psycopg's auto-adapt handle it (or
-            # explicitly json.dumps if the driver doesn't auto-adapt).
-            details_json = json.dumps(details, ensure_ascii=False) if details else None
             await conn.execute(
                 """
                 INSERT INTO audit_events (
-                    id, action, resource_type, user_id, workspace_id, knowledge_base_id,
-                    resource_id, details, ip_address, user_agent, created_at,
-                    agent_id, principal_type, source
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, NOW(), %s, %s, %s)
+                    id, user_id, agent_id, principal_type, source, action,
+                    resource_type, resource_id, details, ip_address, user_agent, created_at
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, NOW())
                 """,
-                (event_id, action, resource_type, user_id, workspace_id, knowledge_base_id,
-                 resource_id, details_json, ip_address, user_agent,
-                 agent_id, principal_type, source)
+                (
+                    event_id,
+                    user_id,
+                    agent_id,
+                    principal_type,
+                    source,
+                    action,
+                    resource_type,
+                    resource_id,
+                    payload,
+                    ip_address,
+                    user_agent,
+                ),
             )
-
         return event_id
 
     async def get_user_audit_trail(
         self,
         user_id: str,
-        action: Optional[str] = None,
-        start_date: Optional[datetime] = None,
-        end_date: Optional[datetime] = None,
-        limit: int = 100
-    ) -> List[Dict[str, Any]]:
-        """Get audit trail for a user"""
-        query = "SELECT id, action, resource_type, user_id, workspace_id, knowledge_base_id, resource_id, details, ip_address, user_agent, created_at FROM audit_events WHERE user_id = %s"
-        params = [user_id]
-
+        *,
+        action: str | None = None,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses = ["user_id = %s"]
+        params: list[Any] = [user_id]
         if action:
-            query += " AND action = %s"
+            clauses.append("action = %s")
             params.append(action)
-
         if start_date:
-            query += " AND created_at >= %s"
+            clauses.append("created_at >= %s")
             params.append(start_date)
-
         if end_date:
-            query += " AND created_at <= %s"
+            clauses.append("created_at <= %s")
             params.append(end_date)
-
-        query += " ORDER BY created_at DESC LIMIT %s"
-        params.append(limit)
-
+        params.append(min(max(limit, 1), 500))
+        query = f"""
+            SELECT id, action, resource_type, user_id, agent_id, resource_id,
+                   details, ip_address, user_agent, principal_type, source, created_at
+            FROM audit_events
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at DESC
+            LIMIT %s
+        """
         async with pool.connection() as conn:
-            result = await conn.execute(query, params)
-            rows = await result.fetchall()
-
+            rows = await (await conn.execute(query, params)).fetchall()
         return [
             {
                 "id": str(row[0]),
                 "action": row[1],
                 "resource_type": row[2],
                 "user_id": str(row[3]) if row[3] else None,
-                "workspace_id": str(row[4]) if row[4] else None,
-                "knowledge_base_id": str(row[5]) if row[5] else None,
-                "resource_id": str(row[6]) if row[6] else None,
-                "details": row[7],
-                "ip_address": row[8],
-                "user_agent": row[9],
-                "created_at": row[10].isoformat() if row[10] else None
-            }
-            for row in rows
-        ]
-
-    async def get_workspace_audit_trail(
-        self,
-        workspace_id: str,
-        limit: int = 100
-    ) -> List[Dict[str, Any]]:
-        """Get audit trail for a workspace"""
-        async with pool.connection() as conn:
-            result = await conn.execute(
-                """
-                SELECT id, action, resource_type, user_id, workspace_id, knowledge_base_id, resource_id, details, ip_address, user_agent, created_at
-                FROM audit_events
-                WHERE workspace_id = %s
-                ORDER BY created_at DESC
-                LIMIT %s
-                """,
-                (workspace_id, limit)
-            )
-            rows = await result.fetchall()
-
-        return [
-            {
-                "id": str(row[0]),
-                "action": row[1],
-                "resource_type": row[2],
-                "user_id": str(row[3]) if row[3] else None,
-                "workspace_id": str(row[4]) if row[4] else None,
-                "created_at": row[10].isoformat() if row[10] else None
+                "agent_id": str(row[4]) if row[4] else None,
+                "resource_id": str(row[5]) if row[5] else None,
+                "details": row[6],
+                "ip_address": row[7],
+                "user_agent": row[8],
+                "principal_type": row[9],
+                "source": row[10],
+                "created_at": row[11].isoformat() if row[11] else None,
             }
             for row in rows
         ]
 
 
-# Singleton instance
 audit_log_service = AuditLogService()

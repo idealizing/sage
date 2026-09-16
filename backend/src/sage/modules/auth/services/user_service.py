@@ -23,7 +23,7 @@ class UserService:
     async def create_user(
         self, username: str, password: str, display_name: str
     ) -> dict:
-        """Create a user row and a personal workspace. Returns the user row dict."""
+        """Create one isolated account; personal knowledge is keyed by user id."""
         user_id = uuid.uuid4()
         password_hash = hash_password(password)
 
@@ -37,22 +37,6 @@ class UserService:
                 (user_id, username, password_hash, display_name),
             )
             user_row = await result.fetchone()
-
-            workspace_id = uuid.uuid4()
-            await conn.execute(
-                """
-                INSERT INTO workspaces (id, name, slug, created_by, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, NOW(), NOW())
-                """,
-                (workspace_id, f"{display_name}的工作空间", f"workspace-{user_id}", user_id),
-            )
-            await conn.execute(
-                """
-                INSERT INTO workspace_members (id, workspace_id, user_id, role, created_at)
-                VALUES (%s, %s, %s, 'owner', NOW())
-                """,
-                (uuid.uuid4(), workspace_id, user_id),
-            )
 
         return {
             "id": str(user_row[0]),

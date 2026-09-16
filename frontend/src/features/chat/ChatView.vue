@@ -1,410 +1,143 @@
 <script setup lang="ts">
-/**
- * ChatView — Chat 主路由页(空态 / 消息流 / 输入区 / KB 范围 header)。
- *
- * Phase 3 改造:
- *  - `inject<any>('toast')` → `useToast()`(类型化 facade)
- *  - workspace-warning 区块改 Alert variant="warning",修 #f59e0b 硬编码
- *  - 空态用 EmptyState 原语,emoji 包 aria-hidden
- *  - 流式指示器改 LoadingDots 原语(role="status" aria-live="polite" 内置)
- *  - 顶部 breadcrumb 用 Breadcrumb 原语
- *  - "退出范围"用 Button 变体 secondary
- *  - `handleSend` 加 try/catch + toast.error 走 `getApiErrorMessage` 归一化
- *  - user-msg #fff 文字 → token(MessageBubble 内部已修,这里确保不重复)
- */
-import { ref, nextTick, watch, computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useChatStore, SessionNotFoundError } from '@/features/chat/store'
-import { useWorkspaceStore } from '@/features/workspace/store'
-import { useKnowledgeStore } from '@/features/knowledge/store'
-import MessageBubble from '@/features/chat/components/MessageBubble.vue'
-import ChatInput from '@/features/chat/components/ChatInput.vue'
-import Lightbox from '@/features/chat/components/Lightbox.vue'
+import { ArrowDown } from 'lucide-vue-next'
+import { useChatScroll } from '@/shared/composables/useChatScroll'
+import { useChatStore } from './store'
+import ChatInput from './components/ChatInput.vue'
+import MessageBubble from './components/MessageBubble.vue'
 import { useToast } from '@/shared/composables/useToast'
 import { getApiErrorMessage } from '@/shared/utils/error'
-import Alert from '@/shared/components/Alert.vue'
-import Button from '@/shared/components/Button.vue'
-import EmptyState from '@/shared/components/EmptyState.vue'
-import LoadingDots from '@/shared/components/LoadingDots.vue'
 
-const chatStore = useChatStore()
-const knowledgeStore = useKnowledgeStore()
-const workspaceStore = useWorkspaceStore()
+const chat = useChatStore()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
-const messagesContainer = ref<HTMLElement>()
-const lightboxRef = ref<InstanceType<typeof Lightbox>>()
-
-const messages = computed(() => chatStore.messages)
-const isEmpty = computed(() => messages.value.length === 0 && !chatStore.isStreaming)
-
-// KB 范围从 URL ?kbIds=id1,id2 传入。空表示用 workspace 默认(全部可访问 KB)
-const kbIdsFromUrl = computed<string[] | undefined>(() => {
-  const v = route.query.kbIds
-  if (!v) return undefined
-  if (Array.isArray(v)) return v.map(String).filter(Boolean)
-  return String(v).split(',').map(s => s.trim()).filter(Boolean)
-})
-
-// 顶部 KB 范围提示文案
-const scopeLabel = computed<string | null>(() => {
-  const ids = kbIdsFromUrl.value
-  if (!ids?.length) return null
-  const kbs = knowledgeStore.knowledgeBases.filter(kb => ids.includes(kb.id))
-  if (kbs.length === 0) return null
-  return kbs.map(k => k.name).join(', ')
-})
-
-// 工作空间未选择时禁用输入
-const noWorkspace = computed(() => !workspaceStore.currentWorkspace)
-
-// URL ?sessionId 同步到 store。immediate 覆盖初始挂载（刷新 / 登录后跳转），
-// watch 覆盖浏览器前进/后退。登录后 currentWorkspace 已由
-// authStore.login() 预加载，不再与 AppSidebar 竞态。
-
-watch(
-  () => chatStore.currentSessionId,
-  (id) => {
-    if (route.query.sessionId === id) return
-    const query = { ...route.query }
-    if (id) {
-      query.sessionId = id
-    } else {
-      delete query.sessionId
-    }
-    router.replace({ query })
-  }
+const threadElement = ref<HTMLElement | null>(null)
+const messagesElement = ref<HTMLElement | null>(null)
+const { following, onScroll, scrollToLatest } = useChatScroll(
+  messagesElement,
+  () => `${chat.messages.length}:${chat.messages.at(-1)?.content ?? ''}`,
+  () => chat.currentSessionId,
+  threadElement,
 )
+const isEmpty = computed(() => chat.messages.length === 0)
 
 watch(
   () => route.query.sessionId,
-  async (newId) => {
-    if (typeof newId !== 'string' || !newId) return
-    if (newId === chatStore.currentSessionId) return
-    if (!workspaceStore.currentWorkspace) return
+  async (sessionId) => {
+    if (typeof sessionId !== 'string' || sessionId === chat.currentSessionId) return
     try {
-      await chatStore.selectSession(newId, workspaceStore.currentWorkspace.id)
-    } catch (e) {
-      if (e instanceof SessionNotFoundError) {
-        router.replace({ query: {} })
-        toast.error('会话不存在或已删除')
-      } else {
-        toast.error(getApiErrorMessage(e, '加载会话失败'))
-      }
+      await chat.selectSession(sessionId)
+    } catch (error: unknown) {
+      if (route.query.sessionId !== sessionId) return
+      toast.error(getApiErrorMessage(error, '会话加载失败'))
+      await router.replace('/')
     }
   },
-  { immediate: true }
+  { immediate: true },
 )
 
-watch(messages, async () => {
-  await nextTick()
-  scrollToBottom()
-}, { deep: true })
+watch(
+  () => chat.currentSessionId,
+  (sessionId) => {
+    if (sessionId && route.query.sessionId !== sessionId) {
+      void router.replace({ path: '/', query: { sessionId } })
+    }
+  },
+)
 
-function scrollToBottom() {
-  if (messagesContainer.value) {
-    messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
-  }
-}
-
-async function handleSend(content: string, images?: string[]) {
-  if (!workspaceStore.currentWorkspace) {
-    toast.error('请先选择工作空间')
-    return
-  }
+async function send(content: string, images?: string[]) {
   try {
-    await chatStore.sendMessage(content, {
-      images,
-      workspaceId: workspaceStore.currentWorkspace.id,
-      knowledgeBaseIds: kbIdsFromUrl.value,
-    })
-  } catch (e: unknown) {
-    toast.error(getApiErrorMessage(e, '发送失败'))
+    scrollToLatest()
+    await chat.sendMessage(content, { images })
+  } catch (error: unknown) {
+    toast.error(getApiErrorMessage(error, '发送失败'))
   }
-}
-
-function handleAbort() {
-  chatStore.abort()
-}
-
-function handleImageClick(url: string) {
-  lightboxRef.value?.show(url)
-}
-
-async function handleDeleteMessage(id: string) {
-  chatStore.removeMessage(id)
-  toast.success('消息已删除')
-}
-
-async function handleRetryMessage(_id: string) {
-  if (chatStore.isStreaming) {
-    toast.warning('请先停止当前生成')
-    return
-  }
-  // Note: full retry needs the original workspace/kb context, which is
-  // captured at send-time. For simplicity, surface a message.
-  toast.info('请重新发送消息')
-}
-
-function exitScope() {
-  router.push({ path: '/', query: {} })
-}
-
-function goHome() {
-  router.push('/')
-}
-
-const suggestions = computed(() => {
-  if (scopeLabel.value) {
-    return [
-      { text: `总结「${scopeLabel.value}」的主要观点` },
-      { text: '基于文档回答:这个产品的核心功能是什么?' },
-      { text: '从文档中找:常见问题 FAQ' },
-      { text: '用知识库内容帮我起草一份周报' }
-    ]
-  }
-  return [
-    { text: '你好,请介绍一下自己' },
-    { text: '帮我写一段Python代码' },
-    { text: '解释一下什么是机器学习' },
-    { text: '总结这篇文章' }
-  ]
-})
-
-function applySuggestion(text: string) {
-  handleSend(text)
 }
 </script>
 
 <template>
-  <div class="chat-view">
-    <!-- KB 范围模式:顶部提示 + 退出按钮 -->
+  <div
+    class="chat-page"
+    :class="{ 'chat-page--empty': isEmpty }"
+  >
     <div
-      v-if="scopeLabel"
-      class="chat-view__scope-header"
+      ref="messagesElement"
+      class="chat-page__messages"
+      aria-live="polite"
+      @scroll="onScroll"
     >
-      <div class="chat-view__scope-crumbs">
-        <button
-          type="button"
-          class="chat-view__scope-back"
-          @click="goHome"
-        >
-          ← 返回普通 Chat
-        </button>
-        <span
-          class="chat-view__scope-sep"
-          aria-hidden="true"
-        >/</span>
-        <span class="chat-view__scope-current">检索范围:{{ scopeLabel }}</span>
-      </div>
-      <Button
-        variant="ghost"
-        size="sm"
-        @click="exitScope"
+      <section
+        v-if="isEmpty"
+        class="chat-page__empty"
       >
-        退出范围
-      </Button>
-    </div>
-
-    <!-- 无工作空间时提示 -->
-    <div
-      v-if="noWorkspace"
-      class="chat-view__ws-warning"
-    >
-      <Alert
-        variant="warning"
-        title="未选择工作空间"
-      >
-        请先在
-        <router-link to="/knowledge">
-          知识库
-        </router-link>
-        页面选择工作空间后再开始对话。
-      </Alert>
-    </div>
-
-    <div
-      ref="messagesContainer"
-      class="chat-messages"
-    >
-      <EmptyState
-        v-if="isEmpty && !noWorkspace"
-        class="chat-empty"
-        :title="scopeLabel ? `Chat · ${scopeLabel}` : 'Sage 智能助手'"
-        :description="scopeLabel ? '回答将基于检索到的知识库内容,引用会显示在消息末尾' : '你的智能助手,随时为你解答问题、编写代码、分析数据'"
-      >
-        <template #icon>
-          <span
-            class="chat-empty__icon"
-            aria-hidden="true"
-          >{{ scopeLabel ? '🧠' : '🧙‍♂️' }}</span>
-        </template>
-        <div class="chat-suggestions">
-          <button
-            v-for="s in suggestions"
-            :key="s.text"
-            type="button"
-            class="chat-suggestion-btn"
-            @click="applySuggestion(s.text)"
-          >
-            {{ s.text }}
-          </button>
-        </div>
-      </EmptyState>
-
-      <MessageBubble
-        v-for="msg in messages"
-        :key="msg.id"
-        :message="msg"
-        @delete="handleDeleteMessage"
-        @retry="handleRetryMessage"
-        @image-click="handleImageClick"
-      />
-
+        <p v-if="chat.isLoadingMessages">
+          加载中…
+        </p>
+        <h1 v-else>
+          有什么可以帮你？
+        </h1>
+      </section>
       <div
-        v-if="chatStore.isStreaming"
-        class="chat-loading"
+        v-else
+        ref="threadElement"
+        class="chat-page__thread"
       >
-        <LoadingDots label="Sage 正在生成回答" />
+        <MessageBubble
+          v-for="message in chat.messages"
+          :key="message.id"
+          :message="message"
+        />
       </div>
     </div>
-
-    <ChatInput
-      :disabled="chatStore.isStreaming || noWorkspace"
-      :scope-label="scopeLabel"
-      @send="handleSend"
-      @abort="handleAbort"
-    />
-
-    <Lightbox ref="lightboxRef" />
+    <div class="chat-page__composer">
+      <button
+        v-if="!following && !isEmpty"
+        class="chat-page__latest"
+        type="button"
+        aria-label="回到最新消息"
+        @click="scrollToLatest"
+      >
+        <ArrowDown
+          :size="18"
+          aria-hidden="true"
+        />
+      </button>
+      <ChatInput
+        :streaming="chat.isStreaming"
+        :disabled="chat.isLoadingMessages"
+        @send="send"
+        @abort="chat.stop"
+      />
+    </div>
   </div>
 </template>
 
-<style lang="scss" scoped>
-.chat-view {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  max-width: var(--input-max-width);
-  margin: 0 auto;
-  width: 100%;
-}
-
-.chat-messages {
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-lg) 0;
-}
-
-.chat-view__scope-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--space-sm) var(--space-md);
-  background: var(--color-accent-subtle);
-  border-bottom: 1px solid var(--color-border-subtle);
-  margin-bottom: var(--space-sm);
-}
-
-.chat-view__scope-crumbs {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  font-size: var(--text-sm);
-  min-width: 0;
-}
-
-.chat-view__scope-back {
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  color: var(--color-accent);
-  padding: 0;
-  font-size: var(--text-sm);
-  font-family: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: transparent;
-  transition: text-decoration-color var(--transition-fast);
-
-  &:hover { text-decoration-color: var(--color-accent); }
-}
-
-.chat-view__scope-sep {
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-}
-
-.chat-view__scope-current {
-  color: var(--color-text-primary);
-  font-weight: var(--font-medium);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.chat-view__ws-warning {
-  margin: var(--space-md) auto;
-  max-width: 600px;
-  width: calc(100% - var(--space-lg) * 2);
-
-  a {
-    color: var(--color-accent);
-    text-decoration: underline;
-  }
-}
-
-.chat-empty {
-  height: 100%;
-  justify-content: center;
-
-  :deep(.sage-empty__title) {
-    font-size: var(--text-2xl);
-  }
-}
-
-.chat-empty__icon {
-  font-size: 48px;
-  display: inline-flex;
-  line-height: 1;
-}
-
-.chat-suggestions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-sm);
-  max-width: 500px;
-  width: 100%;
-  margin-top: var(--space-md);
-}
-
-.chat-suggestion-btn {
-  padding: var(--space-md);
-  background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-md);
-  color: var(--color-text-secondary);
-  font-family: inherit;
-  font-size: var(--text-sm);
-  text-align: center;
-  cursor: pointer;
-  transition: border-color var(--transition-fast), color var(--transition-fast);
-
-  &:hover {
-    border-color: var(--color-accent);
-    color: var(--color-text-primary);
-  }
-}
-
-.chat-loading {
-  display: flex;
-  align-items: center;
-  padding: var(--space-md) var(--space-lg);
-}
-
-@media (max-width: 768px) {
-  .chat-suggestions { grid-template-columns: 1fr; }
+<style scoped>
+.chat-page { position: relative; height: 100%; display: flex; flex-direction: column; }
+.chat-page__messages { min-height: 0; flex: 1; overflow-y: auto; }
+.chat-page__latest { position: absolute; left: calc(50% - 18px); top: -40px; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--color-border-default); border-radius: 50%; background: var(--color-bg-app); cursor: pointer; }
+.chat-page__thread { width: min(calc(100% - var(--page-inline-offset)), var(--input-max-width)); margin: 0 auto; padding: 32px 0 24px; }
+.chat-page__empty { width: min(100%, var(--input-max-width)); margin: 0 auto; padding: 24px var(--page-gutter) 28px; text-align: center; }
+.chat-page__empty h1 { margin: 0; color: var(--color-text-heading); font-size: clamp(25px, 3vw, 32px); font-weight: 500; letter-spacing: -.035em; line-height: 1.4; }
+.chat-page__intro { margin: 12px 0 0; color: var(--color-text-tertiary); font-size: 16px; }
+.chat-page__composer { position: relative; flex-shrink: 0; padding: 18px var(--page-gutter) 12px; background: linear-gradient(transparent, var(--color-bg-app) 18%); }
+.chat-page__hint { margin: 10px 0 0; color: var(--color-text-muted); text-align: center; font-size: 13px; }
+.chat-page--empty { justify-content: center; overflow-y: auto; padding: 24px 0 100px; }
+.chat-page--empty .chat-page__messages { flex: 0 0 auto; overflow: visible; }
+.chat-page--empty .chat-page__composer { position: static; flex-shrink: 0; padding-top: 0; background: transparent; }
+.chat-page--empty .chat-page__hint { display: none; }
+.chat-page__shortcuts { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; margin: 8px var(--page-gutter) 0; }
+.chat-page__shortcuts a { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); color: var(--color-text-secondary); background: var(--color-bg-app); text-decoration: none; transition: background var(--transition-fast); }
+.chat-page__shortcuts a:hover { background: var(--color-bg-hover); }
+.chat-page__shortcuts svg { color: var(--color-text-tertiary); }
+.chat-page__shortcuts strong { font-size: 14px; font-weight: 400; }
+@media (max-width: 767px) {
+  .chat-page--empty { justify-content: safe center; padding: 16px 0 60px; }
+  .chat-page__empty { padding-bottom: 24px; }
+  .chat-page__shortcuts { gap: 8px; }
+  .chat-page__shortcuts a { padding: 7px 9px; }
 }
 </style>

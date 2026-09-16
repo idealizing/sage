@@ -6,12 +6,11 @@
   "scripts": {
     "dev": "vite --mode dev",
     "dev:prod": "vite --mode prod",
-    "build": "npm run check:fonts && vite build --mode prod",
-    "build:test": "npm run check:fonts -- --warn && vite build --mode test",
+    "build": "vite build --mode prod",
+    "build:test": "vite build --mode test",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit --skipLibCheck",
-    "lint": "eslint . --fix",
-    "check:fonts": "node scripts/check-fonts.mjs",
+    "lint": "eslint .",
     "test:e2e": "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost playwright test"
   },
   "dependencies": {
@@ -20,7 +19,7 @@
     "dompurify": "^3.2.3",
     "highlight.js": "^11.11.1",
     "marked": "^15.0.6",
-    "nanoid": "^5.0.9",
+    "lucide-vue-next": "^0.468.0",
     "pinia": "^2.3.1",
     "vue": "^3.5.13",
     "vue-router": "^4.5.1"

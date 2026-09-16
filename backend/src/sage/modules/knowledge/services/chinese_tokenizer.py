@@ -1,11 +1,12 @@
 """Chinese text tokenizer using jieba"""
+import atexit
 from pathlib import Path
 
 import jieba
 
 from sage.core.settings import settings
 import jieba.analyse
-from typing import List, Set
+from typing import List
 from functools import lru_cache
 
 
@@ -24,6 +25,7 @@ class ChineseTokenizer:
         self.enable_parallel = settings.jieba_parallel > 0
         if self.enable_parallel:
             jieba.enable_parallel(settings.jieba_parallel)
+            atexit.register(jieba.disable_parallel)
 
     @lru_cache(maxsize=1000)
     def tokenize(self, text: str) -> List[str]:

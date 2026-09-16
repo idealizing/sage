@@ -22,19 +22,8 @@ export function useClipboard(timeout = 1500): UseClipboardReturn {
   async function copy(text: string): Promise<boolean> {
     error.value = null
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text)
-      } else {
-        // Fallback for non-secure-context
-        const ta = document.createElement('textarea')
-        ta.value = text
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        document.execCommand('copy')
-        document.body.removeChild(ta)
-      }
+      if (!navigator.clipboard?.writeText) throw new Error('Clipboard API is unavailable')
+      await navigator.clipboard.writeText(text)
       copied.value = true
       if (resetTimer) clearTimeout(resetTimer)
       resetTimer = setTimeout(() => { copied.value = false }, timeout)

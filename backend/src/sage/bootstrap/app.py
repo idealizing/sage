@@ -14,26 +14,19 @@ from sage.modules.auth.api import router as auth_router
 from sage.modules.conversations.api import router as chat_router
 from sage.modules.conversations.sessions_api import router as sessions_router
 from sage.modules.knowledge.documents_api import router as documents_router
-from sage.modules.knowledge.knowledge_bases_api import router as knowledge_bases_router
-from sage.modules.knowledge.search_api import router as search_router
-from sage.modules.knowledge.statistics_api import router as statistics_router
 from sage.modules.mcp.mcp_config import init_mcp_storage
 from sage.modules.mcp.mcp_manager import mcp_manager
 from sage.modules.mcp.servers_api import router as mcp_router
 from sage.modules.mcp_server.api import router as sage_mcp_router
 from sage.modules.mcp_server.mount import build_mcp_subapp
-from sage.modules.memory.api import router as memory_router
 from sage.modules.memory.memories_api import router as memories_router
 from sage.modules.memory import close_store, init_store
-from sage.modules.workspaces.api import router as workspaces_router
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await pool.open()
     # Session history lives in chat_messages via message_store.
-    # Legacy checkpoints/checkpoint_blobs/checkpoint_writes tables are unused
-    # since rc.1; `core/checkpoint.py` is dead code pending migration cleanup.
     await init_store()
     await init_mcp_storage()
     await mcp_manager.start()
@@ -79,30 +72,24 @@ def create_app() -> FastAPI:
 
     for router in (
         auth_router,
-        workspaces_router,
-        knowledge_bases_router,
         documents_router,
         sessions_router,
         mcp_router,
         memories_router,
-        memory_router,
         sage_mcp_router,
     ):
         app.include_router(router, prefix="/api/v1")
 
     app.include_router(chat_router, prefix="/api/v1/chat", tags=["Agent对话"])
     app.include_router(oss_router, prefix="/api/v1/oss", tags=["对象存储"])
-    app.include_router(search_router, prefix="/api/v1/rag", tags=["RAG检索"])
-    app.include_router(statistics_router, prefix="/api/v1/rag", tags=["统计"])
-
-    # Sage MCP Server — exposes Knowledge & Memory as MCP tools.
-    # External agents connect at https://lizhiqi.site/sage/mcp
-    # (nginx strips /sage → API receives /mcp → streamable_http_path /mcp).
-    app.mount("/", build_mcp_subapp())
 
     @app.get("/", tags=["健康检查"])
     async def root():
         return {"status": "online", "message": "Welcome to Sage API", "version": settings.version}
+
+    # Keep the root mount last so it cannot shadow HTTP routes such as `/`.
+    # Nginx strips the external `/sage` prefix before `/mcp` reaches FastMCP.
+    app.mount("/", build_mcp_subapp())
 
     return app
 

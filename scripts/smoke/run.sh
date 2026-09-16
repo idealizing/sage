@@ -27,11 +27,9 @@ run 01_health
 run 02_auth
 run 03_frontend_assets
 
-# Tier 2 — acceptance (creates WS/KB/doc, cleans up)
+# Tier 2 — acceptance (creates personal documents and related resources)
 if [[ "$TIER" == "acceptance" || "$TIER" == "destructive" || "$TIER" == "all" ]]; then
-  run 04_workspaces_kb
   run 05_document_upload
-  run 06_search
   run 07_chat_unified_rag
   run 08_chat_plain
   run 11_memory
@@ -58,11 +56,11 @@ if [[ -f /tmp/smoke.tokens ]]; then
       log "cleanup: deleted MCP $MCP_ID"
   fi
 
-  # Delete KB (and cascade documents)
-  if [[ -n "${KB_ID:-}" && -n "${ACCESS_TOKEN:-}" ]]; then
-    curl -sS -X DELETE "$API_BASE/api/v1/knowledge-bases/$KB_ID" \
+  # Delete the uploaded personal document.
+  if [[ -n "${DOC_ID:-}" && -n "${ACCESS_TOKEN:-}" ]]; then
+    curl -sS -X DELETE "$API_BASE/api/v1/knowledge/documents/$DOC_ID" \
       -H "Authorization: Bearer $ACCESS_TOKEN" >/dev/null 2>&1 && \
-      log "cleanup: deleted KB $KB_ID"
+      log "cleanup: deleted document $DOC_ID"
   fi
 
   # Delete smoke user — no DELETE /users/{id} endpoint, leave a hint for manual SQL:

@@ -1,14 +1,15 @@
 <script setup lang="ts">
-/**
- * Toast — Sage 顶部通知条。
- *
- * 提供语义化变体;支持 title + message;info/success 用 polite,
- * warning/error 用 assertive;显式 X 关闭,body click 不再吞噬点击。
- *
- * 兼容旧 imperative API(通过 defineExpose)。
- */
 import { ref } from 'vue'
-import type { ToastAPI, ToastItem, ToastVariant } from '@/shared/composables/useToast'
+import { X } from 'lucide-vue-next'
+import type { ToastAPI } from '@/shared/composables/useToast'
+
+type ToastVariant = 'info' | 'success' | 'warning' | 'error'
+
+interface ToastItem {
+  id: string
+  variant: ToastVariant
+  message: string
+}
 
 const toasts = ref<ToastItem[]>([])
 let nextId = 0
@@ -17,50 +18,30 @@ function dismiss(id: string) {
   toasts.value = toasts.value.filter((t) => t.id !== id)
 }
 
-function clear() {
-  toasts.value = []
-}
-
-function show(variant: ToastVariant, message: string, opts?: { duration?: number; title?: string; closable?: boolean }): string {
+function show(variant: ToastVariant, message: string, duration: number): string {
   const id = `sage-toast-${++nextId}`
   const item: ToastItem = {
     id,
     variant,
     message,
-    title: opts?.title,
-    duration: opts?.duration ?? 4000,
-    closable: opts?.closable ?? true,
   }
   toasts.value.push(item)
-  if (item.duration > 0) {
-    setTimeout(() => dismiss(id), item.duration)
-  }
+  setTimeout(() => dismiss(id), duration)
   return id
 }
 
 const api: ToastAPI = {
-  show,
-  info: (msg, opts) => show('info', msg, opts),
-  success: (msg, opts) => show('success', msg, opts),
-  warning: (msg, opts) => show('warning', msg, opts),
-  error: (msg, opts) => show('error', msg, opts),
-  dismiss,
-  clear,
-  toasts,
-}
-
-// Old imperative API 兼容(直接传字符串 success/error 等)
-function _legacyShow(message: string, type: ToastVariant = 'info') {
-  show(type, message, { duration: 3000 })
+  info: (message) => show('info', message, 3000),
+  success: (message) => show('success', message, 3000),
+  warning: (message) => show('warning', message, 3500),
+  error: (message) => show('error', message, 4000),
 }
 
 defineExpose({
-  show: _legacyShow,
-  info: (m: string) => show('info', m, { duration: 3000 }),
-  success: (m: string) => show('success', m, { duration: 3000 }),
-  error: (m: string) => show('error', m, { duration: 4000 }),
-  warning: (m: string) => show('warning', m, { duration: 3000 }),
-  __api: api,
+  info: api.info,
+  success: api.success,
+  warning: api.warning,
+  error: api.error,
 })
 </script>
 
@@ -79,32 +60,17 @@ defineExpose({
           :role="(t.variant === 'warning' || t.variant === 'error') ? 'alert' : 'status'"
           :aria-live="(t.variant === 'warning' || t.variant === 'error') ? 'assertive' : 'polite'"
         >
-          <span
-            v-if="t.title"
-            class="sage-toast__title"
-          >{{ t.title }}</span>
           <span class="sage-toast__message">{{ t.message }}</span>
           <button
-            v-if="t.closable"
             type="button"
             class="sage-toast__close"
             aria-label="关闭通知"
             @click="dismiss(t.id)"
           >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 12 12"
-              fill="none"
+            <X
+              :size="12"
               aria-hidden="true"
-            >
-              <path
-                d="M3 3l6 6M9 3L3 9"
-                stroke="currentColor"
-                stroke-width="1.4"
-                stroke-linecap="round"
-              />
-            </svg>
+            />
           </button>
         </div>
       </TransitionGroup>
@@ -115,7 +81,7 @@ defineExpose({
 <style lang="scss" scoped>
 .sage-toast-container {
   position: fixed;
-  top: var(--header-height);
+  top: var(--space-lg);
   right: var(--space-lg);
   z-index: var(--z-toast);
   display: flex;
@@ -129,17 +95,17 @@ defineExpose({
   pointer-events: auto;
   display: flex;
   align-items: flex-start;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   border-left-width: 2px;
   font-size: var(--text-sm);
-  line-height: var(--lh-loose);
+  line-height: var(--lh-base);
   background: var(--color-bg-elevated);
   color: var(--color-text-primary);
   box-shadow: var(--shadow-sm);
-  min-width: 280px;
+  min-width: 240px;
 }
 
 .sage-toast--info {
@@ -161,12 +127,6 @@ defineExpose({
   background: var(--color-status-error-bg);
   color: var(--color-status-error-fg);
   border-color: var(--color-status-error-border);
-}
-
-.sage-toast__title {
-  font-weight: var(--font-semibold);
-  flex: 0 0 auto;
-  max-width: 50%;
 }
 
 .sage-toast__message {

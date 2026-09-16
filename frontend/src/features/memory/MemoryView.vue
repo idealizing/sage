@@ -1,501 +1,109 @@
 <script setup lang="ts">
-/**
- * MemoryView — 记忆管理主路由页。
- *
- * Phase 4 改造:
- *  - TYPE_LABEL 内联 → shared/utils/labels 的 typeLabel
- *  - "新建记忆" 按钮改 Button variant=primary size=sm
- *  - Tabs 改 Tabs 原语
- *  - inline sage-btn-primary / select / input 全部走 Input/Select 原语
- *  - 新建 / 错误用 Alert variant=info|error
- *  - getApiErrorMessage 统一错误归一
- *
- * rc.2 改造:
- *  - stats strip 加 active/forgotten/pinned 拆分
- *  - 新建表单加 lifecycle 区(永久 / TTL / 目标三种)
- */
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { useMemoryStore } from '@/features/memory/store'
-import type { MemoryType } from '@/features/memory/api'
-import { typeLabel } from '@/shared/utils/labels'
-import { Button, Tabs, Select, Alert } from '@/shared/components'
-import type { TabItem } from '@/shared/components'
-import { useToast } from '@/shared/composables/useToast'
+import { onMounted, ref } from 'vue'
+import { Plus } from 'lucide-vue-next'
+import { useMemoryStore } from './store'
+import MemoryList from './components/MemoryList.vue'
+import MemoryDetailDrawer from './components/MemoryDetailDrawer.vue'
+import { useToast } from '@/shared/composables'
 import { getApiErrorMessage } from '@/shared/utils/error'
-import type { SelectOption } from '@/shared/components'
-import MemoryList from '@/features/memory/components/MemoryList.vue'
-import MemoryDetailDrawer from '@/features/memory/components/MemoryDetailDrawer.vue'
-import MemoryDistribution from '@/features/memory/components/MemoryDistribution.vue'
 
-const route = useRoute()
-const router = useRouter()
-const memoryStore = useMemoryStore()
+const memory = useMemoryStore()
 const toast = useToast()
-
-type TabName = 'list' | 'distribution'
-const VALID: TabName[] = ['list', 'distribution']
-
-const activeTab = ref<TabName>(
-  (VALID.includes(route.query.tab as TabName) ? (route.query.tab as TabName) : 'list')
-)
-
-const drawerOpen = ref(false)
-const drawerKey = ref<string | null>(null)
-
-watch(() => route.query.tab, (t) => {
-  if (t && VALID.includes(t as TabName)) {
-    activeTab.value = t as TabName
-  } else if (!t) {
-    activeTab.value = 'list'
-  }
-})
-
-onMounted(async () => {
-  await memoryStore.loadStats()
-  if (activeTab.value === 'list') {
-    void memoryStore.loadList()
-  }
-})
-
-watch(activeTab, (t) => {
-  if (t === 'list' && memoryStore.memories.length === 0 && !memoryStore.isLoadingList) {
-    void memoryStore.loadList()
-  }
-  if (route.query.tab !== t) {
-    router.replace({ query: { ...route.query, tab: t } })
-  }
-})
-
-function openDetail(key: string) {
-  drawerKey.value = key
-  drawerOpen.value = true
-}
-function closeDetail() {
-  drawerOpen.value = false
-  drawerKey.value = null
-}
-
-const stats = computed(() => memoryStore.stats)
-
-// "+ 新建记忆" inline form
-const showCreate = ref(false)
-const newContent = ref('')
-const newType = ref<MemoryType>('fact')
-const newConfidence = ref(0.8)
-// rc.2:lifecycle 区 — 三选一
-type LifecycleMode = 'permanent' | 'ttl' | 'goal'
-const newLifecycleMode = ref<LifecycleMode>('permanent')
-const newExpiresInDays = ref(7)
-const newGoalDescription = ref('')
-const newGoalMaxAgeDays = ref(90)
 const creating = ref(false)
-const createError = ref<string | null>(null)
+const drawerKey = ref<string | null>(null)
+const content = ref('')
 
-const TYPE_OPTIONS: SelectOption[] = [
-  { value: 'fact', label: '事实' },
-  { value: 'preference', label: '偏好' },
-  { value: 'entity', label: '实体' },
-  { value: 'event', label: '事件' },
-]
-
-const LIFECYCLE_MODE_OPTIONS: SelectOption[] = [
-  { value: 'permanent', label: '永久(默认)' },
-  { value: 'ttl', label: 'TTL 自动遗忘' },
-  { value: 'goal', label: '目标完成后遗忘(type=goal)' },
-]
-
-const tabs: TabItem[] = [
-  { value: 'list', label: '记忆列表' },
-  { value: 'distribution', label: '分布分析' },
-]
-
-// type=goal 与 lifecycle=goal 互绑定:lifecycle 切到 goal 时,自动改 type;
-// type 切到 goal 时,自动改 lifecycle。避免后端 invariant 校验报错。
-watch(newLifecycleMode, (m) => {
-  if (m === 'goal') {
-    newType.value = 'goal' as MemoryType
-  } else if (newType.value === ('goal' as MemoryType)) {
-    newType.value = 'fact'
-  }
-})
-
-async function onCreate() {
-  if (!newContent.value.trim()) return
-  creating.value = true
-  createError.value = null
+async function create() {
+  if (!content.value.trim()) return
   try {
-    const payload: Parameters<typeof memoryStore.createMemory>[0] = {
-      content: newContent.value.trim(),
-      type: newType.value,
-      confidence: newConfidence.value,
-    }
-    if (newLifecycleMode.value === 'ttl') {
-      payload.expires_in_days = newExpiresInDays.value
-    } else if (newLifecycleMode.value === 'goal') {
-      if (!newGoalDescription.value.trim()) {
-        throw new Error('目标记忆必须填写完成条件')
-      }
-      payload.forget_policy = {
-        kind: 'goal',
-        goal_description: newGoalDescription.value.trim(),
-        completed: false,
-        completed_at: null,
-        max_age_days: newGoalMaxAgeDays.value,
-      }
-    }
-    await memoryStore.createMemory(payload)
-    // reset form
-    newContent.value = ''
-    newGoalDescription.value = ''
-    newLifecycleMode.value = 'permanent'
-    showCreate.value = false
-    toast.success('已创建')
-  } catch (e: unknown) {
-    createError.value = getApiErrorMessage(e, '创建失败')
-  } finally {
+    await memory.createMemory({
+      content: content.value.trim(),
+      type: 'fact',
+      confidence: 0.8,
+    })
+    content.value = ''
     creating.value = false
+    toast.success('记忆已创建')
+  } catch (error: unknown) {
+    toast.error(getApiErrorMessage(error, '创建失败'))
   }
 }
+
+function cancelCreate() {
+  creating.value = false
+  content.value = ''
+}
+
+onMounted(() => void memory.loadList())
 </script>
 
 <template>
-  <div class="memory-view">
-    <header class="memory-view__head">
+  <div class="memory-page">
+    <header>
       <div>
-        <h2 class="memory-view__title">
-          记忆管理
-        </h2>
-        <p class="memory-view__lede">
-          长期记忆跨会话保留。可在此查阅、编辑、删除、或手动新建。
-        </p>
+        <h1>记忆</h1>
       </div>
-      <Button
-        :variant="showCreate ? 'secondary' : 'primary'"
-        size="sm"
-        @click="showCreate = !showCreate"
+      <button
+        v-if="!creating"
+        type="button"
+        class="memory-page__new"
+        @click="creating = true"
       >
-        {{ showCreate ? '取消' : '+ 新建记忆' }}
-      </Button>
+        <Plus
+          :size="16"
+          aria-hidden="true"
+        />新建
+      </button>
     </header>
 
-    <!-- Stats strip(rc.2:加 active/forgotten/pinned 拆分)-->
-    <div
-      v-if="stats"
-      class="memory-view__stats"
-    >
-      <div class="memory-view__stat">
-        <div class="memory-view__stat-num numeric">
-          {{ stats.active_total }}
-        </div>
-        <div class="memory-view__stat-lbl">
-          活跃记忆
-        </div>
-      </div>
-      <div
-        v-if="stats.forgotten_total > 0"
-        class="memory-view__stat memory-view__stat--muted"
-      >
-        <div class="memory-view__stat-num numeric">
-          {{ stats.forgotten_total }}
-        </div>
-        <div class="memory-view__stat-lbl">
-          已遗忘
-        </div>
-      </div>
-      <div
-        v-if="stats.pinned_count > 0"
-        class="memory-view__stat"
-      >
-        <div class="memory-view__stat-num numeric">
-          {{ stats.pinned_count }}
-        </div>
-        <div class="memory-view__stat-lbl">
-          📌 已钉选
-        </div>
-      </div>
-      <div
-        v-for="(count, t) in stats.types"
-        :key="t"
-        class="memory-view__stat"
-      >
-        <div class="memory-view__stat-num numeric">
-          {{ count }}
-        </div>
-        <div class="memory-view__stat-lbl">
-          {{ typeLabel(String(t)) }}
-        </div>
-      </div>
-      <div
-        v-for="(count, s) in stats.sources"
-        :key="s"
-        class="memory-view__stat"
-      >
-        <div class="memory-view__stat-num numeric">
-          {{ count }}
-        </div>
-        <div class="memory-view__stat-lbl">
-          来源 {{ s }}
-        </div>
-      </div>
-    </div>
-
-    <!-- Create form -->
     <form
-      v-if="showCreate"
-      class="memory-view__create"
-      @submit.prevent="onCreate"
+      v-if="creating"
+      class="memory-page__create"
+      @submit.prevent="create"
     >
-      <h4>新建记忆</h4>
       <textarea
-        v-model="newContent"
+        v-model="content"
         rows="3"
-        class="memory-view__ta"
-        placeholder="内容..."
+        required
+        aria-label="记忆内容"
+        placeholder="写下需要记住的内容"
       />
-      <div class="memory-view__form-row">
-        <label class="memory-view__field">
-          <span class="memory-view__lbl">类型</span>
-          <Select
-            v-model="newType"
-            :options="TYPE_OPTIONS"
-            :disabled="newLifecycleMode === 'goal'"
-          />
-        </label>
-        <label class="memory-view__field">
-          <span class="memory-view__lbl">置信度 {{ Math.round(newConfidence * 100) }}%</span>
-          <input
-            v-model.number="newConfidence"
-            class="memory-view__range"
-            type="range"
-            min="0"
-            max="1"
-            step="0.05"
-          >
-        </label>
-        <label class="memory-view__field memory-view__field--lifecycle">
-          <span class="memory-view__lbl">生命周期</span>
-          <Select
-            v-model="newLifecycleMode"
-            :options="LIFECYCLE_MODE_OPTIONS"
-          />
-        </label>
-      </div>
-
-      <!-- TTL 子参数 -->
-      <div
-        v-if="newLifecycleMode === 'ttl'"
-        class="memory-view__form-row"
-      >
-        <label class="memory-view__field">
-          <span class="memory-view__lbl">过期天数</span>
-          <input
-            v-model.number="newExpiresInDays"
-            type="number"
-            min="1"
-            class="memory-view__num"
-          >
-        </label>
-      </div>
-
-      <!-- Goal 子参数 -->
-      <div
-        v-if="newLifecycleMode === 'goal'"
-        class="memory-view__form-row"
-      >
-        <label class="memory-view__field memory-view__field--wide">
-          <span class="memory-view__lbl">完成条件(描述什么算"任务完成")</span>
-          <input
-            v-model="newGoalDescription"
-            type="text"
-            class="memory-view__num memory-view__num--wide"
-            placeholder="例如:用户已购买牛奶"
-          >
-        </label>
-        <label class="memory-view__field">
-          <span class="memory-view__lbl">兜底天数</span>
-          <input
-            v-model.number="newGoalMaxAgeDays"
-            type="number"
-            min="1"
-            class="memory-view__num"
-          >
-        </label>
-      </div>
-
-      <div class="memory-view__form-row memory-view__form-row--actions">
-        <Button
+      <div class="memory-page__create-actions">
+        <button
+          type="button"
+          @click="cancelCreate"
+        >
+          取消
+        </button>
+        <button
           type="submit"
-          variant="primary"
-          size="sm"
-          :loading="creating"
-          :disabled="!newContent.trim()"
+          class="primary"
+          :disabled="!content.trim()"
         >
           保存
-        </Button>
+        </button>
       </div>
-      <Alert
-        v-if="createError"
-        variant="error"
-      >
-        {{ createError }}
-      </Alert>
     </form>
 
-    <!-- Tabs -->
-    <Tabs
-      v-model="activeTab"
-      :items="tabs"
-    />
-
-    <div class="memory-view__tab-content">
-      <MemoryList
-        v-if="activeTab === 'list'"
-        @open-detail="openDetail"
-      />
-      <MemoryDistribution
-        v-else
-        @open-detail="openDetail"
-      />
-    </div>
-
+    <MemoryList @open-detail="drawerKey = $event" />
     <MemoryDetailDrawer
-      :open="drawerOpen"
+      :open="Boolean(drawerKey)"
       :memory-key="drawerKey"
-      @close="closeDetail"
+      @close="drawerKey = null"
     />
   </div>
 </template>
 
-<style lang="scss" scoped>
-.memory-view {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: var(--space-lg);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-}
-
-.memory-view__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-md);
-}
-.memory-view__title {
-  margin: 0 0 4px;
-  font-family: var(--font-display);
-  font-size: var(--text-2xl);
-  line-height: var(--lh-tight);
-  color: var(--color-text-heading);
-}
-.memory-view__lede {
-  margin: 0;
-  color: var(--color-text-tertiary);
-  font-size: var(--text-sm);
-}
-
-.memory-view__stats {
-  display: flex;
-  gap: var(--space-md);
-  flex-wrap: wrap;
-  padding: var(--space-md);
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-}
-.memory-view__stat {
-  min-width: 90px;
-  text-align: center;
-  padding: 0 var(--space-sm);
-}
-.memory-view__stat--muted {
-  opacity: 0.6;
-}
-.memory-view__stat-num {
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: var(--font-bold);
-  color: var(--color-text-primary);
-}
-.memory-view__stat-lbl {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-  margin-top: 2px;
-}
-
-.memory-view__create {
-  background: var(--color-bg-surface);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-md);
-  padding: var(--space-md);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-
-  h4 {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--color-text-tertiary);
-  }
-}
-.memory-view__ta {
-  width: 100%;
-  padding: var(--space-sm);
-  background: var(--color-bg-app);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-family: inherit;
-  resize: vertical;
-}
-.memory-view__form-row {
-  display: flex;
-  gap: var(--space-md);
-  align-items: flex-end;
-  flex-wrap: wrap;
-}
-.memory-view__form-row--actions {
-  justify-content: flex-end;
-}
-.memory-view__field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-.memory-view__field--lifecycle {
-  min-width: 180px;
-}
-.memory-view__field--wide {
-  flex: 1;
-  min-width: 240px;
-}
-.memory-view__lbl {
-  font-size: var(--text-xs);
-  color: var(--color-text-tertiary);
-}
-.memory-view__range {
-  width: 160px;
-}
-.memory-view__num {
-  padding: var(--space-xs) var(--space-sm);
-  background: var(--color-bg-app);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-primary);
-  font-size: var(--text-sm);
-  font-family: inherit;
-  width: 90px;
-}
-.memory-view__num--wide {
-  width: 100%;
-}
-
-.memory-view__tab-content {
-  padding-top: var(--space-sm);
-}
+<style scoped>
+.memory-page { width: min(calc(100% - var(--page-inline-offset)), var(--page-detail-width)); margin: 0 auto; padding: 40px 0 var(--space-3xl); }
+.memory-page > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-lg); margin-bottom: var(--space-lg); }
+.memory-page h1 { margin: 0; color: var(--color-text-heading); font-size: clamp(22px, 2.4vw, 28px); font-weight: 500; letter-spacing: var(--tracking-heading); }
+.memory-page button { min-height: 34px; padding: 0 10px; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); color: var(--color-text-primary); background: var(--color-bg-app); cursor: pointer; }
+.memory-page button.memory-page__new { display: inline-flex; align-items: center; gap: var(--space-xs); padding: 0 14px; min-height: 38px; border-color: var(--color-accent); color: var(--color-accent-fg); background: var(--color-accent); font-size: 14px; white-space: nowrap; }
+.memory-page__create { margin-bottom: var(--space-lg); padding-bottom: var(--space-lg); border-bottom: 1px solid var(--color-border-subtle); }
+.memory-page__create textarea { width: 100%; min-height: 84px; padding: 10px 12px; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); color: var(--color-text-primary); background: var(--color-bg-app); resize: vertical; }
+.memory-page__create-actions { display: flex; justify-content: flex-end; gap: var(--space-sm); margin-top: var(--space-sm); }
+.memory-page__create-actions .primary { border-color: var(--color-accent); color: var(--color-accent-fg); background: var(--color-accent); }
+.memory-page__create-actions button:disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
+@media (max-width: 767px) { .memory-page > header { align-items: flex-start; flex-direction: column; } }
 </style>

@@ -3,19 +3,25 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import make_url
 
 from sage.core.settings import settings
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# The runtime installs psycopg 3, while SQLAlchemy's plain postgresql:// URL
+# selects psycopg2. Keep the same credentials but select the installed driver.
+migration_url = make_url(settings.database_url).set(drivername="postgresql+psycopg")
+config.set_main_option(
+    "sqlalchemy.url", migration_url.render_as_string(hide_password=False).replace("%", "%%")
+)
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Target metadata for autogenerate
-from sage.modules.knowledge.models import Base
-target_metadata = Base.metadata
+# Runtime persistence uses explicit parameterized SQL. Migrations are reviewed
+# hand-written schema changes, so there is no duplicate ORM metadata to drift.
+target_metadata = None
 
 
 def run_migrations_offline() -> None:

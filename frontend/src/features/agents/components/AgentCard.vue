@@ -1,32 +1,11 @@
 <script setup lang="ts">
-/**
- * AgentCard — single card on the AgentsView grid.
- *
- * Phase 6 改造:
- *  - <article @click> → <Card interactive>,自带 role=button tabindex=0 + Enter/Space
- *  - 内联 status 块 → StatusPill { kind: 'agent' } (token-friendly)
- *  - "管理接入" 自实现按钮 → 卡片整体可点击,footer 改用 Button variant=ghost
- *
- * 视觉上保留原 layout,只是把结构换成设计系统原语。
- */
-import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { Card, StatusPill, Button } from '@/shared/components'
+import { Bot } from 'lucide-vue-next'
+import { Card } from '@/shared/components'
 import type { AgentListItem } from '@/features/agents/api'
 
 const props = defineProps<{ agent: AgentListItem }>()
 const router = useRouter()
-
-const scopeLabel = computed(() => {
-  if (props.agent.allowed_kb_ids === null) return '全部知识库'
-  return `${props.agent.allowed_kb_ids.length} 个知识库`
-})
-
-const lastUsedLabel = computed(() => {
-  if (!props.agent.last_used_at) return '从未使用'
-  const d = new Date(props.agent.last_used_at)
-  return `最近使用:${d.toLocaleString('zh-CN')}`
-})
 
 function gotoDetail() {
   router.push(`/agents/${props.agent.id}`)
@@ -35,54 +14,26 @@ function gotoDetail() {
 
 <template>
   <Card
+    class="agent-card"
     interactive
     padding="md"
     @click="gotoDetail"
   >
-    <template #header>
+    <template #default>
       <div class="agent-card__title-row">
+        <span class="agent-card__icon"><Bot
+          :size="21"
+          aria-hidden="true"
+        /></span>
         <h3 class="agent-card__name">
           {{ agent.name }}
         </h3>
-        <StatusPill
-          :status="{
-            kind: 'agent',
-            status: agent.status,
-          }"
-        />
-      </div>
-      <p
-        v-if="agent.description"
-        class="agent-card__desc"
-      >
-        {{ agent.description }}
-      </p>
-    </template>
-
-    <dl class="agent-card__meta">
-      <div class="agent-card__meta-row">
-        <dt>范围</dt>
-        <dd>{{ scopeLabel }}</dd>
-      </div>
-      <div class="agent-card__meta-row">
-        <dt>密钥</dt>
-        <dd>{{ agent.active_key_count }} 个有效</dd>
-      </div>
-      <div class="agent-card__meta-row">
-        <dt>最近活动</dt>
-        <dd>{{ lastUsedLabel }}</dd>
-      </div>
-    </dl>
-
-    <template #footer>
-      <div class="agent-card__footer">
-        <Button
-          variant="ghost"
-          size="sm"
-          @click.stop="gotoDetail"
+        <span
+          class="agent-card__status"
+          :class="{ 'agent-card__status--active': agent.status === 'active' }"
         >
-          管理接入 →
-        </Button>
+          {{ agent.status === 'active' ? '已启用' : '已停用' }}
+        </span>
       </div>
     </template>
   </Card>
@@ -90,6 +41,11 @@ function gotoDetail() {
 
 <style lang="scss" scoped>
 .agent-card {
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-lg);
+  :deep(.sage-card__header) { padding: 20px; }
+  :deep(.sage-card__body) { padding: 20px; }
+  &__icon { display: flex; align-items: center; justify-content: center; width: 42px; height: 42px; flex-shrink: 0; border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); color: var(--color-accent); background: var(--color-accent-subtle); }
   &__title-row {
     display: flex;
     align-items: center;
@@ -98,7 +54,9 @@ function gotoDetail() {
   }
 
   &__name {
-    font-size: var(--text-lg);
+    flex: 1;
+    overflow-wrap: anywhere;
+    font-size: var(--text-base);
     font-weight: var(--font-semibold);
     margin: 0;
     color: var(--color-text-heading);
@@ -107,7 +65,7 @@ function gotoDetail() {
   &__desc {
     color: var(--color-text-tertiary);
     font-size: var(--text-sm);
-    margin: 4px 0 0;
+    margin: 16px 0 0;
     overflow: hidden;
     text-overflow: ellipsis;
     display: -webkit-box;
@@ -115,17 +73,32 @@ function gotoDetail() {
     -webkit-box-orient: vertical;
   }
 
+  &__status {
+    padding: 2px 7px;
+    border-radius: var(--radius-full);
+    color: var(--color-status-warning-fg);
+    background: var(--color-status-warning-bg);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+
+    &--active {
+      color: var(--color-status-success-fg);
+      background: var(--color-status-success-bg);
+    }
+  }
+
   &__meta {
     display: flex;
     flex-direction: column;
     gap: var(--space-xs);
-    padding: var(--space-sm) 0;
+    padding: var(--space-xs) 0 0;
     margin: 0;
 
     &-row {
       display: flex;
       justify-content: space-between;
-      font-size: var(--text-sm);
+      gap: 12px;
+      font-size: var(--text-base);
 
       dt {
         color: var(--color-text-tertiary);
@@ -135,13 +108,9 @@ function gotoDetail() {
       dd {
         margin: 0;
         color: var(--color-text-primary);
+        text-align: right;
       }
     }
-  }
-
-  &__footer {
-    display: flex;
-    justify-content: flex-end;
   }
 }
 </style>

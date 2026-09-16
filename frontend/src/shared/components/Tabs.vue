@@ -1,19 +1,9 @@
 <script setup lang="ts">
-/**
- * Tabs — Sage tab primitive.
- *
- * a11y:role=tablist,方向键 ← → Home End 切换,Enter/Space 激活。
- * 用 v-model 管理当前值;tab 列表通过 props.items 传入。
- *
- * 用法:
- *   <Tabs v-model="current" :items="[{value:'docs',label:'文档'}]" />
- */
 import { ref, nextTick } from 'vue'
 
 export interface TabItem {
   value: string
   label: string
-  disabled?: boolean
 }
 
 const props = defineProps<{
@@ -28,8 +18,7 @@ const emit = defineEmits<{
 
 const tabRefs = ref<HTMLElement[]>([])
 
-function select(value: string, disabled?: boolean) {
-  if (disabled) return
+function select(value: string) {
   emit('update:modelValue', value)
 }
 
@@ -38,7 +27,7 @@ function focusTab(index: number) {
   if (el) el.focus()
 }
 
-async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
+async function onKeydown(e: KeyboardEvent, tab: TabItem, index: number) {
   const items = props.items
   const total = items.length
 
@@ -46,7 +35,7 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
     case 'ArrowRight': {
       e.preventDefault()
       const next = (index + 1) % total
-      select(items[next].value, items[next].disabled)
+      select(items[next].value)
       await nextTick()
       focusTab(next)
       break
@@ -54,14 +43,14 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
     case 'ArrowLeft': {
       e.preventDefault()
       const prev = (index - 1 + total) % total
-      select(items[prev].value, items[prev].disabled)
+      select(items[prev].value)
       await nextTick()
       focusTab(prev)
       break
     }
     case 'Home': {
       e.preventDefault()
-      select(items[0].value, items[0].disabled)
+      select(items[0].value)
       await nextTick()
       focusTab(0)
       break
@@ -69,7 +58,7 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
     case 'End': {
       e.preventDefault()
       const last = total - 1
-      select(items[last].value, items[last].disabled)
+      select(items[last].value)
       await nextTick()
       focusTab(last)
       break
@@ -77,7 +66,7 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
     case 'Enter':
     case ' ': {
       e.preventDefault()
-      select(_tab.value, _tab.disabled)
+      select(tab.value)
       break
     }
   }
@@ -98,26 +87,13 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
       type="button"
       role="tab"
       :aria-selected="modelValue === item.value"
-      :aria-controls="`sage-tabpanel-${item.value}`"
       :tabindex="modelValue === item.value ? 0 : -1"
-      :disabled="item.disabled"
-      :class="['sage-tabs__tab', { 'sage-tabs__tab--active': modelValue === item.value, 'sage-tabs__tab--disabled': item.disabled }]"
-      @click="select(item.value, item.disabled)"
+      :class="['sage-tabs__tab', { 'sage-tabs__tab--active': modelValue === item.value }]"
+      @click="select(item.value)"
       @keydown="(e) => onKeydown(e, item, i)"
     >
       {{ item.label }}
     </button>
-  </div>
-  <div
-    v-for="item in items"
-    v-show="modelValue === item.value"
-    :id="`sage-tabpanel-${item.value}`"
-    :key="`panel-${item.value}`"
-    role="tabpanel"
-    :aria-labelledby="`sage-tab-${item.value}`"
-    class="sage-tabs__panel"
-  >
-    <slot :name="item.value" />
   </div>
 </template>
 
@@ -140,7 +116,7 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
   letter-spacing: var(--tracking-normal);
-  padding: var(--space-sm) var(--space-lg);
+  padding: 6px var(--space-md);
   cursor: pointer;
   transition:
     color var(--transition-fast),
@@ -148,7 +124,7 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
   position: relative;
   margin-bottom: -1px;
 
-  &:hover:not(:disabled) {
+  &:hover {
     color: var(--color-text-primary);
   }
 
@@ -157,13 +133,6 @@ async function onKeydown(e: KeyboardEvent, _tab: TabItem, index: number) {
     border-bottom-color: var(--color-accent);
   }
 
-  &--disabled {
-    cursor: not-allowed;
-    opacity: var(--opacity-disabled);
-  }
 }
 
-.sage-tabs__panel {
-  padding-top: var(--space-lg);
-}
 </style>

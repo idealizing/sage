@@ -1,6 +1,6 @@
 import { request } from '@/shared/request'
 
-// ----- Management surface (Phase 2: migrated from /memory-viz) -----
+// ----- Personal memory management surface -----
 
 /** rc.2:新增 'goal' 类型,与 ForgetPolicyGoal 双向绑定。 */
 export type MemoryType = 'entity' | 'preference' | 'fact' | 'event' | 'goal'
@@ -14,8 +14,7 @@ export type LifecycleFilter = 'active' | 'forgotten' | 'all'
 
 /**
  * 记忆 metadata 是开放 key-value 表(后端可能塞任意 JSON)。
- * 用 `unknown` 而非 `any`:使用方必须 narrow 才能进一步取值,避免
- * 隐式 any 链式污染整条调用栈。
+ * 使用方必须先 narrow `unknown` 才能进一步取值，避免宽泛类型污染调用栈。
  */
 export type MemoryMetadata = Record<string, unknown>
 
@@ -79,23 +78,8 @@ export interface MemoryListResponse {
   page_size: number
 }
 
-/** rc.2:stats 加 active_total / forgotten_total / pinned_count 拆分。 */
-export interface MemoryStats {
-  total: number
-  active_total: number
-  forgotten_total: number
-  pinned_count: number
-  types: Record<string, number>
-  sources: Record<string, number>
-  oldest: string | null
-  newest: string | null
-}
-
 export interface MemoryListParams {
   query?: string
-  type?: MemoryType
-  source?: MemorySource
-  min_confidence?: number
   /** rc.2:lifecycle 过滤,默认 'active'。 */
   lifecycle?: LifecycleFilter
   page?: number
@@ -193,13 +177,6 @@ export function fetchDeleteMemory(key: string) {
   })
 }
 
-export function fetchMemoryStats() {
-  return request<MemoryStats>({
-    url: '/memories/stats',
-    method: 'GET',
-  })
-}
-
 // ----- Lifecycle endpoints(rc.2,5 个)-----
 
 /** 软标记 forgotten —— 可通过 revive 恢复,与 delete(硬删)语义不同。 */
@@ -249,36 +226,5 @@ export function fetchCompleteGoalMemory(key: string) {
   return request<MemoryDetail>({
     url: `/memories/${encoded}/complete`,
     method: 'POST',
-  })
-}
-
-// ----- Visualization surface (unchanged) -----
-
-export interface MemoryPoint {
-  x: number
-  y: number
-  cluster: number
-  memory_key: string
-  content: string
-  type: string
-  confidence: number
-  created_at: string
-  keyword: string
-}
-
-/**
- * Viz 接口的 `clusters` / `stats` 是后端 ad-hoc 字段,前端只用
- * `points`,其它字段用 `unknown` 兜底(不强制 consumers 处理)。
- */
-export interface MemoryVisualizationResponse {
-  points: MemoryPoint[]
-  clusters: unknown[]
-  stats: Record<string, unknown>
-}
-
-export function fetchMemoryVisualization(method: 'pca' | 'umap' | 'tsne' = 'pca') {
-  return request<MemoryVisualizationResponse>({
-    url: `/memory-viz/visualize?method=${method}`,
-    method: 'GET',
   })
 }

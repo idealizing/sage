@@ -1,11 +1,8 @@
 """REST CRUD for the per-user memory store — /api/v1/memories.
 
-The legacy ``/memory-viz`` module mounts at ``/api/v1/memory-viz`` and is
-limited to PCA/UMAP/t-SNE visualization + a single DELETE endpoint that
-inlines vector-cleanup. This router is the canonical management surface:
-list with search/filter/pagination, get-by-key, create, partial update,
-delete, and the rc.2 lifecycle endpoints (forget / revive / pin / unpin /
-complete).
+This router is the canonical management surface: list with search, filtering
+and pagination; get-by-key; create; partial update; delete; and lifecycle
+endpoints (forget / revive / pin / unpin / complete).
 
 Principal scope: each endpoint builds ``Principal.user(user_id, source="web")``.
 ``MemoryService._ns`` namespaces by ``user_id`` so cross-user access is

@@ -8,9 +8,7 @@
  *
  * 这里统一在 shared 层维护;枚举类型从对应 api.ts 导入,避免重复定义。
  *
- * 用法:
- *   import { typeLabel, sourceLabel } from '@/shared/utils/labels'
- *   <Tag>{{ typeLabel(memory.type) }}</Tag>
+ * 用法:`typeLabel(memory.type)`。
  */
 
 import type { MemoryType } from '@/features/memory/api'
@@ -25,20 +23,8 @@ const MEMORY_TYPE_LABEL: Record<MemoryType, string> = {
   goal: '目标',
 }
 
-const MEMORY_SOURCE_LABEL: Record<string, string> = {
-  chat: 'Chat',
-  mcp: 'MCP',
-  web: 'Web',
-}
-
 /** 记忆类型 → 中文 label(未知值原样回退,便于排查后端新增 type)。 */
 export function typeLabel(t: string | null | undefined): string {
   if (!t) return '—'
   return MEMORY_TYPE_LABEL[t as MemoryType] ?? t
-}
-
-/** 记忆来源 → 中文 label。null / 未知值显示 "—"。 */
-export function sourceLabel(s: string | null | undefined): string {
-  if (!s) return '—'
-  return MEMORY_SOURCE_LABEL[s] ?? s
 }

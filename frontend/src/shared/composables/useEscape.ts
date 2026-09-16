@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, watch, type Ref } from 'vue'
+import { onBeforeUnmount, watch, type Ref } from 'vue'
 
 /**
  * useEscape — active=true 时挂在 document keydown,Esc 触发 handler。
@@ -28,12 +28,6 @@ export function useEscape(
     },
     { immediate: true }
   )
-
-  onMounted(() => {
-    if (active.value) {
-      document.addEventListener('keydown', onKeydown)
-    }
-  })
 
   onBeforeUnmount(() => {
     document.removeEventListener('keydown', onKeydown)

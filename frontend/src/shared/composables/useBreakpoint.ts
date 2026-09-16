@@ -21,14 +21,10 @@ export function useBreakpoint(
   bp: Breakpoint,
   direction: 'up' | 'down' = 'down'
 ): Ref<boolean> {
-  const value = ref(false)
-
-  function query(): MediaQueryList {
-    const q = direction === 'up'
-      ? `(min-width: ${BREAKPOINTS[bp]}px)`
-      : `(max-width: ${BREAKPOINTS[bp] - 1}px)`
-    return window.matchMedia(q)
-  }
+  const query = direction === 'up'
+    ? `(min-width: ${BREAKPOINTS[bp]}px)`
+    : `(max-width: ${BREAKPOINTS[bp] - 1}px)`
+  const value = ref(typeof window === 'undefined' ? false : window.matchMedia(query).matches)
 
   let mq: MediaQueryList | null = null
 
@@ -37,7 +33,7 @@ export function useBreakpoint(
   }
 
   onMounted(() => {
-    mq = query()
+    mq = window.matchMedia(query)
     value.value = mq.matches
     mq.addEventListener('change', update)
   })

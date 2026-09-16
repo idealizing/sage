@@ -18,6 +18,14 @@ assert_status 401 "unauthed /me"
 api GET /openapi.json
 assert_status 200 "openapi.json"
 echo "$BODY" | jq -e '.paths | length > 0' >/dev/null || fail "no paths in openapi"
+echo "$BODY" | jq -e '.paths["/api/v1/knowledge/documents"].post' >/dev/null \
+  || fail "running API does not expose the personal-knowledge release"
+echo "$BODY" | jq -e \
+  '.components.schemas.ChatRequest.properties | keys == ["images", "message", "session_id"]' \
+  >/dev/null || fail "running chat contract does not match the frontend"
 PATH_COUNT=$(echo "$BODY" | jq '.paths | length')
 OPS_COUNT=$(echo "$BODY" | jq '[.paths | to_entries[] | .value | keys[]] | length')
 ok "OpenAPI surface: $PATH_COUNT paths, $OPS_COUNT operations"
+
+api GET /api/v1/knowledge/documents
+assert_status 401 "personal documents require authentication (route exists)"

@@ -1,12 +1,15 @@
-"""Security middleware for request validation and protection"""
+"""Security and structured request logging middleware."""
+
 import logging
 import time
 import uuid
-from typing import Callable
+from collections.abc import Awaitable, Callable
+
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
+
 from sage.core.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -21,7 +24,11 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         self.max_requests = settings.rate_limit_max_requests
         self.window_seconds = settings.rate_limit_window_seconds
 
-    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
         client_ip = request.client.host if request.client else "unknown"
 
         # Rate limiting
@@ -32,7 +39,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             )
 
         # Request ID for tracing
-        request_id = str(uuid.uuid4())
+        request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
         request.state.request_id = request_id
 
         # Security headers
@@ -82,20 +89,36 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self.log_requests = settings.log_requests
 
-    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+    async def dispatch(
+        self,
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
         if not self.log_requests:
             return await call_next(request)
 
-        start_time = time.time()
-
-        # Log request
-        logger.info("%s %s", request.method, request.url.path)
-
-        response = await call_next(request)
-
-        # Log response
-        duration = int((time.time() - start_time) * 1000)
-        logger.info("%s %s - %s (%dms)", request.method, request.url.path,
-                     response.status_code, duration)
-
-        return response
+        started = time.perf_counter()
+        request_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+        request.state.request_id = request_id
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            duration_ms = int((time.perf_counter() - started) * 1000)
+            source = getattr(request.state, "principal_source", None)
+            if source is None:
+                source = "mcp" if request.url.path.startswith("/mcp") else "anonymous"
+            logger.info(
+                "request completed request_id=%s method=%s path=%s status=%d "
+                "duration_ms=%d source=%s user_id=%s agent_id=%s",
+                request_id,
+                request.method,
+                request.url.path,
+                status_code,
+                duration_ms,
+                source,
+                getattr(request.state, "principal_user_id", "-"),
+                getattr(request.state, "principal_agent_id", "-"),
+            )

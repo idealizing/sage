@@ -3,7 +3,7 @@
  * CitationBlock — 助手消息的"检索来源"列表。
  *
  * Phase 3 改造:
- *  - 展开/收起状态改 reactive `Set<number>`,不再 document.querySelector
+ *  - 展开/收起状态改为 reactive `Set<number>`
  *  - 展开按钮加 `aria-expanded`(屏阅读器能读出"已展开/已折叠")
  *  - 默认每条展示前 200 字 + "展开更多",展开后显示全文 + "收起"
  *  - 颜色 / 间距 / 圆角 走 token
@@ -46,8 +46,7 @@ function snippet(content?: string): string {
     :aria-label="`检索来源 ${citations.length} 条`"
   >
     <header class="sage-citations__head">
-      <span class="sage-citations__title">检索来源</span>
-      <span class="sage-citations__count">{{ citations.length }} 条</span>
+      <span class="sage-citations__title">来源</span>
     </header>
     <ol class="sage-citations__list">
       <li
@@ -67,10 +66,6 @@ function snippet(content?: string): string {
           >
             第 {{ c.page_start }}{{ c.page_end && c.page_end !== c.page_start ? `–${c.page_end}` : '' }} 页
           </span>
-          <span
-            v-if="c.score != null"
-            class="sage-citation__score numeric"
-          >{{ (c.score * 100).toFixed(1) }}%</span>
         </div>
         <p class="sage-citation__content">
           {{ isExpanded(idx) ? (c.content || '') : snippet(c.content) }}
@@ -100,7 +95,6 @@ function snippet(content?: string): string {
 
 .sage-citations__head {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   padding: var(--space-sm) var(--space-md);
   background: var(--color-bg-hover);
@@ -111,12 +105,6 @@ function snippet(content?: string): string {
 .sage-citations__title {
   font-weight: var(--font-medium);
   color: var(--color-text-primary);
-}
-
-.sage-citations__count {
-  color: var(--color-text-tertiary);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
 }
 
 .sage-citations__list {
@@ -149,7 +137,7 @@ function snippet(content?: string): string {
   border-radius: var(--radius-full);
   background: var(--color-accent);
   color: var(--color-text-on-accent);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: var(--font-semibold);
   font-family: var(--font-mono);
   flex-shrink: 0;
@@ -164,12 +152,6 @@ function snippet(content?: string): string {
 .sage-citation__page {
   font-size: var(--text-xs);
   color: var(--color-text-tertiary);
-}
-
-.sage-citation__score {
-  font-size: var(--text-xs);
-  color: var(--color-accent);
-  margin-left: auto;
 }
 
 .sage-citation__content {
